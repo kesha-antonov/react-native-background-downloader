@@ -141,6 +141,8 @@ export interface TaskInfoNative {
   errorCode: number
   state: number
   destination?: string | null
+  /** Android 14+: the notification's Cancel ended this download while the app wasn't running */
+  cancelledByUser?: boolean | null
 }
 
 export interface TaskInfo {
@@ -184,6 +186,9 @@ export interface DownloadTask {
   errorCode: number
   bytesDownloaded: number
   bytesTotal: number
+  /** Android 14+: the notification's Cancel ended this download while the app wasn't running,
+   * so no error handler ran. getExistingDownloadTasks returns such a task, PAUSED, until it is stopped */
+  cancelledByUser: boolean
   downloadParams?: DownloadParams
 
   begin: (handler: BeginHandler) => DownloadTask

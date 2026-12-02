@@ -124,6 +124,7 @@ export interface Spec extends TurboModule {
     bytesTotal: number
     errorCode?: number | null
     destination?: string | null
+    cancelledByUser?: boolean | null
   }>>
 
   // Upload methods (optional for backward compatibility until native implementation is complete)

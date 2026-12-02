@@ -1047,6 +1047,10 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
 
       // Clean up all download state
       cleanupDownloadState(configId, downloadId)
+      // Forget the cancel CancelDownloadReceiver kept while the module wasn't up.
+      // Here, not in cleanupDownloadState: the listener of an earlier, invalidated
+      // module still runs that for the very cancel the receiver has just kept
+      storageManager.removeCancelledDownload(configId)
     }
   }
 
@@ -1173,6 +1177,28 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
         }
       } catch (e: Exception) {
         logE(NAME, "getExistingDownloadTasks: ${Log.getStackTraceString(e)}")
+      }
+
+      // Phase 1b: Downloads cancelled from their notification while the module
+      // wasn't up (CancelDownloadReceiver), so no JS heard the cancel. Reported
+      // until JS stops them or downloads their ID again, and ahead of the phases
+      // below, so nothing a race left behind (a job, or a pause record recovered
+      // from a snapshot) reports them as still going
+      for (configId in storageManager.loadCancelledDownloads()) {
+        if (processedIds.contains(configId)) {
+          continue
+        }
+
+        val params = Arguments.createMap()
+        params.putString("id", configId)
+        params.putString("metadata", "{}")
+        params.putInt("state", DownloadConstants.TASK_SUSPENDED)
+        params.putDouble("bytesDownloaded", 0.0)
+        params.putDouble("bytesTotal", 0.0)
+        params.putBoolean("cancelledByUser", true)
+
+        foundTasks.pushMap(params)
+        processedIds.add(configId)
       }
 
       // Phase 2: Query UIDT jobs (Android 14+)

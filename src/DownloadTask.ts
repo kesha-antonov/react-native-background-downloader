@@ -41,6 +41,8 @@ export class DownloadTask {
   errorCode: number = 0
   bytesDownloaded: number = 0
   bytesTotal: number = 0
+  // Android 14+: the notification's Cancel ended this download while the app wasn't running
+  cancelledByUser: boolean = false
 
   downloadParams?: DownloadParams
 
@@ -64,6 +66,9 @@ export class DownloadTask {
 
     if ((taskParams as TaskInfoNative).destination)
       this.destination = (taskParams as TaskInfoNative).destination ?? undefined
+
+    if ((taskParams as TaskInfoNative).cancelledByUser)
+      this.cancelledByUser = true
 
     this.metadata = this.tryParseJson(taskParams.metadata) ?? {}
 

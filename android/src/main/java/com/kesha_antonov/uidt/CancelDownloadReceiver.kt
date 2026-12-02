@@ -6,6 +6,8 @@ import android.content.Intent
 import android.os.Build
 import androidx.annotation.RequiresApi
 import com.kesha_antonov.RNBackgroundDownloaderModuleImpl
+import com.kesha_antonov.utils.StorageManager
+import java.io.File
 
 /**
  * Receives the cancel action fired from the download progress notification.
@@ -17,8 +19,7 @@ import com.kesha_antonov.RNBackgroundDownloaderModuleImpl
  * `task.stop()` from JS, so the work is delegated to the module's stopTask
  * (progress tracking, resumable + DownloadManager cancellation, persisted
  * maps and paused records). Only when the module is not up - a cold start
- * triggered by this very broadcast - do we fall back to cancelling the UIDT
- * job on its own.
+ * triggered by this very broadcast - do we fall back to [cancelWithoutModule].
  */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 open class CancelDownloadReceiver : BroadcastReceiver() {
@@ -43,7 +44,7 @@ open class CancelDownloadReceiver : BroadcastReceiver() {
                 UIDTConstants.TAG,
                 "CancelDownloadReceiver: module not initialized, cancelling job directly",
             )
-            UIDTJobManager.cancelJob(context, configId)
+            cancelWithoutModule(context, configId, wasActive)
         }
 
         // Only notify JS when a live job was actually cancelled. If the download
@@ -54,6 +55,46 @@ open class CancelDownloadReceiver : BroadcastReceiver() {
             // .error() handler runs (lib uses CANCELLED errorCode = -1).
             UIDTJobRegistry.downloadListener?.onError(configId, CANCELLED_MESSAGE, CANCELLED_ERROR_CODE)
         }
+    }
+
+    /**
+     * Cancel a download while no module can stop it. Cancelling the job alone
+     * isn't enough: the force-stop recovery snapshot (or a pause record) would
+     * bring the download back as paused on the next launch, and no JS hears
+     * this cancel. So the download is left as stopTask leaves it - no job,
+     * notification, snapshot, pause record or partial file - and the cancel is
+     * kept, for getExistingDownloadTasks to report with `cancelledByUser` until
+     * JS stops the task. A tap on a download the library no longer knows keeps
+     * nothing, and one that finished without the app stays finished.
+     */
+    private fun cancelWithoutModule(context: Context, configId: String, wasActive: Boolean) {
+        val storage = StorageManager(context, RNBackgroundDownloaderModuleImpl.NAME)
+        val snapshot = storage.loadActiveDownloads()[configId]
+        val paused = storage.loadPausedDownloads()[configId]
+        // Read before the job goes: a job that isn't running names its file only
+        // in its extras
+        val scheduled = UIDTJobManager.getScheduledJobs(context).firstOrNull { it.id == configId }
+
+        UIDTJobManager.cancelJob(context, configId)
+
+        if (!wasActive && paused == null) {
+            // Without a job only the snapshot knows the download. A snapshot as big
+            // as its download is a transfer that finished without the app, which the
+            // next launch reports as done
+            if (snapshot == null) return
+            if (snapshot.bytesTotal > 0 && File(snapshot.destination).length() >= snapshot.bytesTotal) return
+        }
+
+        // A job the system stopped keeps its detached notification, which
+        // cancelJob only removes for a running job
+        UIDTNotificationManager.cancelNotification(context, configId)
+        storage.removeActiveDownload(configId)
+        storage.removePausedDownload(configId)
+        for (destination in setOfNotNull(snapshot?.destination, paused?.destination, scheduled?.destination)) {
+            val file = File(destination)
+            if (file.isFile) file.delete()
+        }
+        storage.addCancelledDownload(configId)
     }
 
     companion object {

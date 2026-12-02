@@ -98,6 +98,38 @@ describe('getExistingDownloadTasks', () => {
     expect(result[0].state).toBe('PAUSED')
   })
 
+  test('getExistingDownloadTasks should flag a download cancelled from its notification while the app was not running', async () => {
+    // Android 14+: native reports such a download as suspended, with cancelledByUser, until it is stopped
+    const mockExistingDownloads = [
+      {
+        id: 'cancelled-download-1',
+        state: 1, // TASK_SUSPENDED
+        bytesDownloaded: 0,
+        bytesTotal: 0,
+        metadata: '{}',
+        cancelledByUser: true,
+      },
+      {
+        id: 'suspended-download-2',
+        state: 1, // TASK_SUSPENDED
+        bytesDownloaded: 1000,
+        bytesTotal: 5000,
+        metadata: '{}',
+      },
+    ]
+
+    RNBackgroundDownloader.getExistingDownloadTasks.mockResolvedValue(mockExistingDownloads)
+
+    const result = await getExistingDownloadTasks()
+
+    expect(result).toHaveLength(2)
+    expect(result[0].id).toBe('cancelled-download-1')
+    expect(result[0].state).toBe('PAUSED')
+    expect(result[0].cancelledByUser).toBe(true)
+    expect(result[1].id).toBe('suspended-download-2')
+    expect(result[1].cancelledByUser).toBe(false)
+  })
+
   test('getExistingDownloadTasks should preserve event handlers from original task', async () => {
     // First create a task with handlers
     const originalTask = createDownloadTask({

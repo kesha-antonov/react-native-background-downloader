@@ -164,6 +164,9 @@ class Downloader(private val context: Context, private val storageManager: com.k
    * This handles cases where a previous download was interrupted without proper cleanup.
    */
   fun cleanupStaleState(configId: String) {
+    // A cancel kept from the notification (CancelDownloadReceiver) belongs to the
+    // download this one replaces, and would otherwise report the new one as cancelled
+    storageManager?.removeCancelledDownload(configId)
     // Remove any stale paused state from a previous download with the same ID
     val pausedInfo = pausedDownloads.remove(configId)
     if (pausedInfo != null) {
