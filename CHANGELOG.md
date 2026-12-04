@@ -1,5 +1,11 @@
 # Changelog
 
+## v5.1.1
+
+### Bug Fixes
+
+- Android 14 and later: a download cancelled from its notification while the app was not running came back on the next launch. It is now restored as a paused task with `cancelledByUser: true` and its metadata; call `stop()` to drop it, and `resume()` fires `.error()` with -1 ([#195](https://github.com/kesha-antonov/react-native-background-downloader/issues/195), [#196](https://github.com/kesha-antonov/react-native-background-downloader/pull/196)). Thanks [@ivan-khr85](https://github.com/ivan-khr85)
+
 ## v5.1.0
 
 No changes to the library code. This release updates the README shown on npm.
