@@ -256,6 +256,7 @@ A class representing a download task created by `createDownloadTask()`.
 | `state`        | 'PENDING' \| 'DOWNLOADING' \| 'PAUSED' \| 'DONE' \| 'FAILED' \| 'STOPPED' | Current state of the download task |
 | `bytesDownloaded` | Number | The number of bytes currently written by the task |
 | `bytesTotal`   | Number | The number bytes expected to be written by this task or more plainly, the file size being downloaded. **Note:** This value will be `-1` if the server does not provide a `Content-Length` header |
+| `cancelledByUser` | Boolean | **Android 14+ only**. `true` when the notification's Cancel button stopped this download while the app wasn't running, so no `.error()` handler could run. `getExistingDownloadTasks()` returns such a task as `PAUSED`, with its `metadata`, until you call `task.stop()` or start a new download with its id. Nothing is left to resume: `task.resume()` fires `.error()` with `errorCode = -1`, as Cancel does while the app runs. Always `false` on iOS |
 | `downloadParams` | DownloadParams | The download parameters set for this task |
 
 ### Callback Methods
