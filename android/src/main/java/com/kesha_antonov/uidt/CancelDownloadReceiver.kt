@@ -53,7 +53,11 @@ open class CancelDownloadReceiver : BroadcastReceiver() {
         if (wasActive) {
             // Notify JS so the in-memory task map can be cleaned and the
             // .error() handler runs (lib uses CANCELLED errorCode = -1).
-            UIDTJobRegistry.downloadListener?.onError(configId, CANCELLED_MESSAGE, CANCELLED_ERROR_CODE)
+            UIDTJobRegistry.downloadListener?.onError(
+                configId,
+                RNBackgroundDownloaderModuleImpl.CANCELLED_BY_USER_MESSAGE,
+                RNBackgroundDownloaderModuleImpl.CANCELLED_BY_USER_ERROR_CODE
+            )
         }
     }
 
@@ -63,8 +67,8 @@ open class CancelDownloadReceiver : BroadcastReceiver() {
      * bring the download back as paused on the next launch, and no JS hears
      * this cancel. So the download is left as stopTask leaves it - no job,
      * notification, snapshot, pause record or partial file - and the cancel is
-     * kept, for getExistingDownloadTasks to report with `cancelledByUser` until
-     * JS stops the task. A tap on a download the library no longer knows keeps
+     * kept with its metadata, for getExistingDownloadTasks to report with
+     * `cancelledByUser` until JS stops the task. A tap on a download the library no longer knows keeps
      * nothing, and one that finished without the app stays finished.
      */
     private fun cancelWithoutModule(context: Context, configId: String, wasActive: Boolean) {
@@ -94,7 +98,11 @@ open class CancelDownloadReceiver : BroadcastReceiver() {
             val file = File(destination)
             if (file.isFile) file.delete()
         }
-        storage.addCancelledDownload(configId)
+        // The metadata lets the app tell which of its downloads this was
+        storage.addCancelledDownload(
+            configId,
+            snapshot?.metadata ?: paused?.metadata ?: scheduled?.metadata ?: "{}"
+        )
     }
 
     companion object {
@@ -102,8 +110,5 @@ open class CancelDownloadReceiver : BroadcastReceiver() {
         // The action of notifications posted before v5.0.0
         const val LEGACY_ACTION_CANCEL_DOWNLOAD = "com.eko.uidt.ACTION_CANCEL_DOWNLOAD"
         const val EXTRA_CONFIG_ID = "config_id"
-
-        private const val CANCELLED_MESSAGE = "Download cancelled by user"
-        private const val CANCELLED_ERROR_CODE = -1
     }
 }

@@ -36,6 +36,10 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
   companion object {
     const val NAME = "RNBackgroundDownloader"
 
+    // What the notification's Cancel reports to JS (CANCELLED in JS)
+    const val CANCELLED_BY_USER_MESSAGE = "Download cancelled by user"
+    const val CANCELLED_BY_USER_ERROR_CODE = -1
+
     private val stateMap = mapOf(
       DownloadManager.STATUS_FAILED to DownloadConstants.TASK_CANCELING,
       DownloadManager.STATUS_PAUSED to DownloadConstants.TASK_SUSPENDED,
@@ -999,6 +1003,16 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
   // Resume a paused download using HTTP Range headers via ResumableDownloader.
   fun resumeTask(configId: String) {
     synchronized(sharedLock) {
+      // A download cancelled from its notification while the module wasn't up has
+      // nothing left to resume. End it the way the live Cancel does, so the task
+      // isn't left DOWNLOADING in JS with no event to come
+      if (storageManager.loadCancelledDownloads().containsKey(configId)) {
+        stopTask(configId)
+        eventEmitter.emitFailed(configId, CANCELLED_BY_USER_MESSAGE, CANCELLED_BY_USER_ERROR_CODE)
+        logD(NAME, "resumeTask: $configId was cancelled from its notification")
+        return
+      }
+
       // First check if it's a paused UIDT job (Android 14+)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         if (UIDTDownloadJobService.isPausedJob(configId)) {
@@ -1184,14 +1198,14 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
       // until JS stops them or downloads their ID again, and ahead of the phases
       // below, so nothing a race left behind (a job, or a pause record recovered
       // from a snapshot) reports them as still going
-      for (configId in storageManager.loadCancelledDownloads()) {
+      for ((configId, metadata) in storageManager.loadCancelledDownloads()) {
         if (processedIds.contains(configId)) {
           continue
         }
 
         val params = Arguments.createMap()
         params.putString("id", configId)
-        params.putString("metadata", "{}")
+        params.putString("metadata", metadata)
         params.putInt("state", DownloadConstants.TASK_SUSPENDED)
         params.putDouble("bytesDownloaded", 0.0)
         params.putDouble("bytesTotal", 0.0)

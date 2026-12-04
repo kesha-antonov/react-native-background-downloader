@@ -97,7 +97,8 @@ class CancelDownloadReceiverTest {
         destination = file.absolutePath,
         headers = emptyMap(),
         bytesDownloaded = file.length(),
-        bytesTotal = bytesTotal
+        bytesTotal = bytesTotal,
+        metadata = """{"title":"$configId"}"""
     )
 
     @Test
@@ -136,7 +137,7 @@ class CancelDownloadReceiverTest {
         cancel("finished")
 
         assertTrue(errors.isEmpty())
-        assertFalse(storage.loadCancelledDownloads().contains("finished"))
+        assertFalse(storage.loadCancelledDownloads().containsKey("finished"))
     }
 
     @Test
@@ -151,7 +152,8 @@ class CancelDownloadReceiverTest {
         assertEquals(listOf("stopped" to -1), errors)
         assertTrue(jobScheduler.allPendingJobs.isEmpty())
         assertFalse(file.exists())
-        assertTrue(storage.loadCancelledDownloads().contains("stopped"))
+        // Kept with its metadata, so the app can tell which download it was
+        assertEquals("""{"title":"stopped"}""", storage.loadCancelledDownloads()["stopped"])
         // The next launch doesn't recover it as paused
         assertTrue(Downloader(context, storage).getAllPausedDownloads().isEmpty())
     }
@@ -167,7 +169,7 @@ class CancelDownloadReceiverTest {
         assertTrue(errors.isEmpty())
         assertTrue(storage.loadPausedDownloads().isEmpty())
         assertFalse(file.exists())
-        assertTrue(storage.loadCancelledDownloads().contains("paused"))
+        assertTrue(storage.loadCancelledDownloads().containsKey("paused"))
     }
 
     @Test
@@ -181,7 +183,7 @@ class CancelDownloadReceiverTest {
 
         assertTrue(errors.isEmpty())
         assertTrue(file.exists())
-        assertFalse(storage.loadCancelledDownloads().contains("complete"))
+        assertFalse(storage.loadCancelledDownloads().containsKey("complete"))
         assertTrue(Downloader(context, storage).takeFinishedDownloads().containsKey("complete"))
     }
 
@@ -189,11 +191,11 @@ class CancelDownloadReceiverTest {
     fun `a new download under the same ID drops the kept cancel`() {
         assertTrue(schedule("restarted", File(tempFolder.root, "restarted")))
         cancel("restarted")
-        assertTrue(storage.loadCancelledDownloads().contains("restarted"))
+        assertTrue(storage.loadCancelledDownloads().containsKey("restarted"))
 
         // What download() does before it starts a download
         Downloader(context, storage).cleanupStaleState("restarted")
 
-        assertFalse(storage.loadCancelledDownloads().contains("restarted"))
+        assertFalse(storage.loadCancelledDownloads().containsKey("restarted"))
     }
 }

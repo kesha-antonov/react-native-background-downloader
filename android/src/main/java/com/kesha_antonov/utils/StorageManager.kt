@@ -9,7 +9,7 @@ import com.kesha_antonov.RNBGDUploadTaskConfig
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.tencent.mmkv.MMKV
-import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Manages persistent storage for download and upload configurations.
@@ -389,28 +389,34 @@ class StorageManager(context: Context, private val name: String) {
 
     /**
      * Downloads whose notification Cancel was tapped while the module wasn't up
-     * (see CancelDownloadReceiver), kept until JS stops them or starts a new
-     * download under the same ID. Stored as a JSON array of config IDs: org.json
-     * needs no keep rule, unlike a Gson type.
+     * (see CancelDownloadReceiver), with the metadata each was started with, kept
+     * until JS stops them or starts a new download under the same ID. Stored as
+     * a JSON object of config ID to metadata: org.json needs no keep rule, unlike
+     * a Gson type.
      */
-    fun loadCancelledDownloads(): Set<String> = synchronized(cancelledDownloadsLock) { readCancelledDownloads() }
+    fun loadCancelledDownloads(): Map<String, String> = synchronized(cancelledDownloadsLock) { readCancelledDownloads() }
 
-    fun addCancelledDownload(configId: String) {
+    fun addCancelledDownload(configId: String, metadata: String = "{}") {
         synchronized(cancelledDownloadsLock) {
             val ids = readCancelledDownloads()
-            if (ids.add(configId)) writeCancelledDownloads(ids)
+            if (ids[configId] != metadata) {
+                ids[configId] = metadata
+                writeCancelledDownloads(ids)
+            }
         }
     }
 
-    fun removeCancelledDownload(configId: String) {
+    /** @return whether a cancel was kept for [configId] */
+    fun removeCancelledDownload(configId: String): Boolean =
         synchronized(cancelledDownloadsLock) {
             val ids = readCancelledDownloads()
-            if (ids.remove(configId)) writeCancelledDownloads(ids)
+            val removed = ids.remove(configId) != null
+            if (removed) writeCancelledDownloads(ids)
+            removed
         }
-    }
 
-    private fun readCancelledDownloads(): MutableSet<String> {
-        val ids = mutableSetOf<String>()
+    private fun readCancelledDownloads(): MutableMap<String, String> {
+        val ids = mutableMapOf<String, String>()
         try {
             val str = if (isMMKVAvailable && mmkv != null) {
                 mmkv!!.decodeString("$name$KEY_CANCELLED_DOWNLOADS")
@@ -419,8 +425,8 @@ class StorageManager(context: Context, private val name: String) {
             }
 
             if (str != null && str.isNotEmpty()) {
-                val array = JSONArray(str)
-                for (index in 0 until array.length()) ids.add(array.getString(index))
+                val json = JSONObject(str)
+                for (configId in json.keys()) ids[configId] = json.optString(configId, "{}")
             }
         } catch (e: Exception) {
             RNBackgroundDownloaderModuleImpl.logE(TAG, "Failed to load cancelled downloads: ${e.message}")
@@ -428,9 +434,9 @@ class StorageManager(context: Context, private val name: String) {
         return ids
     }
 
-    private fun writeCancelledDownloads(ids: Set<String>) {
+    private fun writeCancelledDownloads(ids: Map<String, String>) {
         try {
-            val str = JSONArray(ids).toString()
+            val str = JSONObject(ids as Map<*, *>).toString()
 
             if (isMMKVAvailable && mmkv != null) {
                 mmkv!!.encode("$name$KEY_CANCELLED_DOWNLOADS", str)
