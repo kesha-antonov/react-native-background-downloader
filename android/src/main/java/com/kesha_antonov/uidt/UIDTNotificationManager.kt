@@ -272,6 +272,57 @@ object UIDTNotificationManager {
     }
 
     /**
+     * The notification an upload's job has to carry. Like a download's, it is a
+     * minimal silent one unless notifications are enabled.
+     */
+    fun createUploadNotification(context: Context): Notification {
+        if (!config.showNotificationsEnabled) {
+            return NotificationCompat.Builder(context, UIDTConstants.NOTIFICATION_CHANNEL_SILENT_ID)
+                .setContentTitle("")
+                .setContentText("")
+                .setSmallIcon(android.R.drawable.stat_sys_upload)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setOngoing(true)
+                .setSilent(true)
+                .build()
+        }
+
+        val builder = NotificationCompat.Builder(context, UIDTConstants.NOTIFICATION_CHANNEL_ID)
+            .setContentTitle(config.getText("uploadTitle"))
+            .setContentText(config.getText("uploadProgress", "progress" to 0))
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setProgress(0, 0, true)
+        applyOpenAppIntent(builder, context)
+        return builder.build()
+    }
+
+    /**
+     * Update an upload's notification with its progress.
+     */
+    fun updateUploadNotification(context: Context, notificationId: Int, bytesUploaded: Long, bytesTotal: Long) {
+        if (!config.showNotificationsEnabled) return
+
+        val progress = ProgressUtils.calculateProgress(bytesUploaded, bytesTotal)
+        val builder = NotificationCompat.Builder(context, UIDTConstants.NOTIFICATION_CHANNEL_ID)
+            .setContentTitle(config.getText("uploadTitle"))
+            .setContentText(config.getText("uploadProgress", "progress" to progress))
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setProgress(100, progress, bytesTotal <= 0)
+        applyOpenAppIntent(builder, context)
+
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.notify(notificationId, builder.build())
+    }
+
+    /**
      * Show a detached notification for paused downloads.
      * This notification is not tied to a UIDT job and will persist until cancelled.
      */

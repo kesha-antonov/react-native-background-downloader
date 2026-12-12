@@ -13,6 +13,7 @@ import com.kesha_antonov.handlers.OnBegin
 import com.kesha_antonov.handlers.OnProgress
 import com.kesha_antonov.handlers.OnProgressState
 import com.kesha_antonov.interfaces.BeginCallback
+import com.kesha_antonov.uidt.UIDTUploadJobs
 import com.kesha_antonov.utils.HeaderUtils
 import com.kesha_antonov.utils.ReadableConverters
 import com.kesha_antonov.utils.RedirectResolver
@@ -136,6 +137,8 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
 
   // Upload task configs mapping configId -> config
   private val uploadConfigs = mutableMapOf<String, RNBGDUploadTaskConfig>()
+  // How long each upload's job waits for completeHandler, so a resume keeps it
+  private val uploadHoldMs = mutableMapOf<String, Long>()
 
   // Flag to track if module is fully initialized
   @Volatile
@@ -384,6 +387,8 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
         UIDTDownloadJobService.cancelNotification(reactContext, configId)
       }
       logD(NAME, "Cancelled all download notifications on invalidate")
+      // Nothing would end the upload jobs once the module is gone
+      UIDTUploadJobs.releaseAll(reactContext)
     }
 
     unregisterDownloadReceiver()
@@ -1091,9 +1096,11 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
     }
 
     try {
-      // Currently this method doesn't have any implementation on Android
-      // as completion handlers are handled differently than iOS.
-      // This defensive structure ensures Firebase Performance compatibility.
+      // Ends the job an upload holds after it finished (see UIDTUploadJobs);
+      // there is nothing to end for anything else
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        UIDTUploadJobs.release(configId)
+      }
       logD(NAME, "completeHandler executed successfully for configId: $configId")
 
     } catch (e: Exception) {
@@ -1473,6 +1480,9 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
       }
       // Use progress reporter for batching
       uploadProgressReporter.reportProgress(id, bytesUploaded, bytesTotal)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        UIDTUploadJobs.reportProgress(reactContext, id, bytesUploaded, bytesTotal)
+      }
     }
 
     override fun onPartComplete(id: String, part: UploadPartResult) {
@@ -1501,7 +1511,10 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
         uploadProgressReporter.clearDownloadState(id)
         // Remove from persistent storage on completion
         storageManager.saveUploadConfigs(uploadConfigs)
+        uploadHoldMs.remove(id)
       }
+      // Before the event: JS may call completeHandler as soon as it gets it
+      endUploadTransfer(id)
       uploadEventEmitter.emitComplete(id, responseCode, responseBody, responseHeaders, parts, bytesUploaded, bytesTotal)
     }
 
@@ -1512,8 +1525,22 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
         uploadProgressReporter.clearDownloadState(id)
         // Remove from persistent storage on error
         storageManager.saveUploadConfigs(uploadConfigs)
+        uploadHoldMs.remove(id)
       }
+      endUploadTransfer(id)
       uploadEventEmitter.emitFailed(id, error, errorCode)
+    }
+  }
+
+  private fun endUploadTransfer(id: String) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      UIDTUploadJobs.onTransferEnded(reactContext, id)
+    }
+  }
+
+  private fun cancelUploadJob(id: String) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      UIDTUploadJobs.onTransferCancelled(reactContext, id)
     }
   }
 
@@ -1572,6 +1599,9 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
       options.getArray("partUrls")?.let { array -> (0 until array.size()).mapNotNull { array.getString(it) } }
     } else null
     val partSize = if (options.hasKey("partSize") && !options.isNull("partSize")) options.getDouble("partSize").toLong() else 0L
+    val completeHandlerTimeoutMs = if (options.hasKey("androidCompleteHandlerTimeout") && !options.isNull("androidCompleteHandlerTimeout")) {
+      options.getDouble("androidCompleteHandlerTimeout").toLong().coerceAtLeast(0L)
+    } else null
 
     // Progress settings
     val progressIntervalScope = options.getInt("progressInterval")
@@ -1609,7 +1639,20 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
       storageManager.saveUploadConfigs(uploadConfigs)
     }
 
+    startUploadJob(id, source, completeHandlerTimeoutMs)
     uploader.startUpload(config, uploadListener)
+  }
+
+  /**
+   * Give the upload a user-initiated data transfer job, which keeps the app's network
+   * up in the background on Android 14+. Without one the upload still runs, but only
+   * while the app is in the foreground.
+   */
+  private fun startUploadJob(id: String, source: String, completeHandlerTimeoutMs: Long?) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+    val holdMs = completeHandlerTimeoutMs ?: UIDTUploadJobs.DEFAULT_HOLD_MS
+    synchronized(sharedLock) { uploadHoldMs[id] = holdMs }
+    UIDTUploadJobs.start(reactContext, id, File(source.removePrefix("file://")).length(), holdMs)
   }
 
   fun pauseUploadTask(configId: String) {
@@ -1620,6 +1663,7 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
       storageManager.saveUploadConfigs(uploadConfigs)
     }
     uploader.pause(configId)
+    cancelUploadJob(configId)
     logD(NAME, "Paused upload: $configId")
   }
 
@@ -1632,6 +1676,9 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
       uploadProgressReporter.clearDownloadState(configId)
       uploadProgressReporter.initializeDownload(configId)
       uploadConfigs[configId]
+    }
+    if (config != null) {
+      startUploadJob(configId, config.source, synchronized(sharedLock) { uploadHoldMs[configId] })
     }
     if (!uploader.resume(configId, uploadListener) && config != null && uploader.getState(configId) == null) {
       // Restored after a restart: nothing is in memory to resume, so upload it again
@@ -1650,6 +1697,9 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
       storageManager.saveUploadConfigs(uploadConfigs)
     }
     uploader.cancel(configId)
+    // JS stops every finished upload too, right before onDone: a job held for
+    // completeHandler stays, only a transfer still running loses its job
+    cancelUploadJob(configId)
     logD(NAME, "Stopped upload: $configId")
   }
 
