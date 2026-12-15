@@ -1,0 +1,32 @@
+# React Native Background Downloader
+
+> Download and upload large files in React Native and Expo apps on iOS and Android, continuing while the app is in the background or terminated by the OS.
+
+`@kesha-antonov/react-native-background-downloader` runs transfers in NSURLSession background sessions on iOS and DownloadManager on Android. It supports pause and resume, re-attaching to transfers still running after an app restart, progress events, custom headers, an Expo config plugin and the New Architecture (TurboModules).
+
+Install (Expo; bare React Native also needs `cd ios && pod install`):
+
+```bash
+npx expo install @kesha-antonov/react-native-background-downloader
+```
+
+## Docs
+
+- [Introduction](https://kesha-antonov.com/react-native-background-downloader): what the library does and its features
+- [Installation](https://kesha-antonov.com/react-native-background-downloader/installation): Expo config plugin, bare iOS and Android setup, MMKV version
+- [Usage](https://kesha-antonov.com/react-native-background-downloader/usage): start a download, track progress, re-attach after a restart
+- [API reference](https://kesha-antonov.com/react-native-background-downloader/api): download, upload, checkForExistingDownloads, task events, types
+- [Advanced configuration](https://kesha-antonov.com/react-native-background-downloader/configuration): parallel downloads, cellular, notifications, headers
+- [Platform notes](https://kesha-antonov.com/react-native-background-downloader/platform-notes): NSURLSession, DownloadManager, Android 14 notifications, ProGuard
+- [Migration guide](https://kesha-antonov.com/react-native-background-downloader/migration): breaking changes between major versions
+- [Troubleshooting](https://kesha-antonov.com/react-native-background-downloader/troubleshooting): downloads not resuming, empty task lists, build failures
+
+## Optional
+
+- [Comparison with other libraries](https://kesha-antonov.com/react-native-background-downloader/comparison)
+- [Example app](https://kesha-antonov.com/react-native-background-downloader/example-app)
+- [Contributing](https://kesha-antonov.com/react-native-background-downloader/contributing)
+- [npm package](https://www.npmjs.com/package/@kesha-antonov/react-native-background-downloader)
+- [GitHub repository](https://github.com/kesha-antonov/react-native-background-downloader)
+- [Changelog](https://github.com/kesha-antonov/react-native-background-downloader/blob/main/CHANGELOG.md)
+- [Maintainer: Kesha Antonov](https://kesha-antonov.com)
