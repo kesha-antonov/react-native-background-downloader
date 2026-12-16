@@ -29,6 +29,10 @@ export interface NotificationTexts {
   /** Text pattern for group summary. Use {count} for number of downloads.
    * Can be a string or function for pluralization (default: "{count} download(s) in progress") */
   groupText?: string | ((count: number) => string)
+  /** Title of an upload's notification, Android 14+ (default: "Upload") */
+  uploadTitle?: string
+  /** Text pattern for upload progress, Android 14+. Use {progress} for percentage (default: "Uploading... {progress}%") */
+  uploadProgress?: string
 }
 
 /**
@@ -323,6 +327,13 @@ export type UploadParams = {
    * cover the file exactly.
    */
   partSize?: number
+  /**
+   * Android 14+: milliseconds the upload keeps its background job after it finishes,
+   * waiting for `completeHandler(id)` - so whatever the app does with the result,
+   * such as telling its server, still has network in the background. iOS waits up
+   * to 25 s. 0 ends the job with the response (default: 25000).
+   */
+  androidCompleteHandlerTimeout?: number
   isAllowedOverRoaming?: boolean
   isAllowedOverMetered?: boolean
 }
@@ -374,6 +385,7 @@ export interface UploadOption {
   parameters?: Record<string, string>
   partUrls?: string[]
   partSize?: number
+  androidCompleteHandlerTimeout?: number
   isAllowedOverRoaming?: boolean
   isAllowedOverMetered?: boolean
 }

@@ -22,6 +22,8 @@ export const DEFAULT_NOTIFICATION_TEXTS: Required<NotificationTexts> = {
   downloadCancel: 'Cancel',
   groupTitle: 'Downloads',
   groupText: (count: number) => `${count} download${count !== 1 ? 's' : ''} in progress`,
+  uploadTitle: 'Upload',
+  uploadProgress: 'Uploading... {progress}%',
 }
 
 interface ConfigState {
