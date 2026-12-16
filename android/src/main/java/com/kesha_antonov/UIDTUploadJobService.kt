@@ -27,6 +27,7 @@ class UIDTUploadJobService : JobService() {
             RNBackgroundDownloaderModuleImpl.logD(UIDTUploadJobs.TAG, "Upload job for $id has nothing to cover")
             return false
         }
+        UIDTNotificationManager.createNotificationChannels(this)
         setNotification(
             params,
             notificationId,
