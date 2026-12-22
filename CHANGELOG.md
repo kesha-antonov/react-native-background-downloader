@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## v5.2.0
+
+### Features
+
+- Android 14 and later: uploads keep going in the background. Until now an upload broke a few seconds after the app left the foreground, when the system cut the app's network. Each upload now runs under a user-initiated data transfer job, which keeps the network up in the background. The job stays until `completeHandler(id)` is called, or for the new upload option `androidCompleteHandlerTimeout` (25 seconds by default), so the app can still report the result to its server. With `showNotificationsEnabled` the job's notification shows the progress with the new `uploadTitle` and `uploadProgress` texts ([#197](https://github.com/kesha-antonov/react-native-background-downloader/pull/197)). Thanks [@venhrun-petro](https://github.com/venhrun-petro)
 
 ### Bug Fixes
 
-- Android 14 and later: an upload broke a few seconds after the app left the foreground, when the system cut the app's network. Each upload now runs under a user-initiated data transfer job, which keeps the network up in the background. The job stays until `completeHandler(id)` is called, or for the new upload option `androidCompleteHandlerTimeout` (25 seconds by default), so the app can still report the result to its server. With `showNotificationsEnabled` the job's notification shows the progress with the new `uploadTitle` and `uploadProgress` texts ([#197](https://github.com/kesha-antonov/react-native-background-downloader/pull/197))
 - Android: `getExistingDownloadTasks()` cancelled downloads that other libraries of the app had started through `DownloadManager`, for example ML Kit models. It now leaves them alone
 
 ## v5.1.1
