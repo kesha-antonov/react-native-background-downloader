@@ -1190,9 +1190,9 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
                     releaseCompletedTask(config.id)
                   }
                 }
-              } else if (downloadId != null) {
-                downloader.cancel(downloadId)
               }
+              // An unknown ID is left alone: DownloadManager also lists what other
+              // libraries of the app download (ML Kit models, for example)
             } while (cursor.moveToNext())
           }
         }
