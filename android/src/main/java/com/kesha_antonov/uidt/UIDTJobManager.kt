@@ -67,7 +67,7 @@ object UIDTJobManager {
      * A download that already holds a job doesn't go through here: re-scheduling
      * replaces that job rather than adding one, so it needs no free slot.
      */
-    private fun hasFreeJobSlot(pendingJobs: List<JobInfo>?): Boolean {
+    internal fun hasFreeJobSlot(pendingJobs: List<JobInfo>?): Boolean {
         if (pendingJobs == null) return true
         if (pendingJobs.size < JOB_SCHEDULER_APP_LIMIT - JOB_SCHEDULER_HEADROOM) return true
 

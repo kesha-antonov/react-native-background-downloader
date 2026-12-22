@@ -72,6 +72,19 @@ A UIDT job is not subject to App Standby quotas, keeps running when the app is b
 
 Each download on Android 14+ is scheduled as its own `JobScheduler` job, and Android allows an app at most 150 pending jobs across the whole process - a quota shared with WorkManager and any other library that schedules jobs. When a batch of downloads would exhaust it, the library keeps headroom for the rest of the app and routes the remaining downloads through the foreground service instead, which has no such limit. Those downloads still run; they just don't get a user-initiated data transfer job's scheduling privileges. If you regularly start hundreds of downloads at once, queue them in your app rather than starting them all at the same time.
 
+### Uploads in the background (Android 14+)
+
+An upload is sent from the app's process, so it only keeps going in the background as long as the app keeps its network. Recent Android versions cut that a few seconds after the app leaves the foreground and close its open connections. On Android 14+ each upload therefore gets a user-initiated data transfer job: while any of the app's jobs runs, the system leaves the app's network alone, so the upload carries on after the user leaves the app or locks the screen.
+
+- **After the response** the job keeps running until you call `completeHandler(id)`, or for `androidCompleteHandlerTimeout` (25 seconds by default) at the latest, so whatever the app does with the result - telling its own server about the upload, starting the next one - still has the network. Call it once you've handled the result, in both `done` and `error`, as on iOS.
+- **Uploads started in the background** can't get a job of their own: Android only schedules one while the app is visible. Such an upload still runs while another upload's job does, and when that job would end, it takes the upload over instead. A queue that starts its next upload when one finishes therefore keeps going in the background. An upload that starts when no job is left runs only while the app is in the foreground, as on Android 13.
+- **An upload started again** under the same ID, for example a retry from the `error` handler, keeps the job of its previous run, so it can be retried in the background too.
+- **A job the system stops**, for example when the network is lost, is started again by the system when it can run. It then covers the upload it had if that one is still going, or an upload that has no job, such as a retry.
+- **Many uploads at once**: Android allows an app 150 pending jobs in total. Uploads leave room for the rest of the app, as downloads do; an upload that gets no job because of it is treated like one started in the background.
+- **Notification**: the system requires one for each job. With `showNotificationsEnabled` it shows the upload's progress with the `uploadTitle` and `uploadProgress` texts; without it, it is an empty silent notification at the lowest priority. It goes away with the job.
+
+On Android 13 and below nothing changes: uploads run in the app's process, without a job.
+
 ### Foreground Service
 
 The library uses a Foreground Service for pause/resume functionality. This requires:

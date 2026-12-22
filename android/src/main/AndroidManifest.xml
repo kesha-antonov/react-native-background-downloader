@@ -26,6 +26,13 @@
       android:permission="android.permission.BIND_JOB_SERVICE"
       android:exported="false" />
 
+    <!-- UIDT JobService that keeps uploads running in the background (Android 14+).
+         The upload itself runs in the app's process; the job keeps its network up -->
+    <service
+      android:name=".UIDTUploadJobService"
+      android:permission="android.permission.BIND_JOB_SERVICE"
+      android:exported="false" />
+
     <!-- The job service under its name before v5.0.0: downloads scheduled by
          v4.x name it, and keep running in it after the app is updated -->
     <service

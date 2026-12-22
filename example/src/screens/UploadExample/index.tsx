@@ -5,6 +5,7 @@ import { Directory, File, Paths } from 'expo-file-system'
 import {
   getExistingUploadTasks,
   createUploadTask,
+  completeHandler,
   setConfig,
   directories,
 } from '@kesha-antonov/react-native-background-downloader'
@@ -413,11 +414,15 @@ const UploadExampleScreen = () => {
         setResponses(prev => new Map(prev).set(task.id, { code: responseCode, body: responseBody ?? '' }))
         updateTask(task)
         toast(`Upload complete! Status: ${responseCode}`)
+        // The result is handled: iOS can suspend the app again, and on Android 14+
+        // the upload's background job ends
+        completeHandler(task.id)
       })
       .error(({ error, errorCode }) => {
         console.error('upload: error', { id: task.id, error, errorCode })
         updateTask(task)
         toast(`Upload failed: ${error}`)
+        completeHandler(task.id)
       })
   }, [updateTask])
 

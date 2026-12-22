@@ -57,6 +57,8 @@ data class NotificationConfig(
         "downloadPaused" to "Paused",
         "downloadFinished" to "Download complete",
         "downloadCancel" to "Cancel",
+        "uploadTitle" to "Upload",
+        "uploadProgress" to "Uploading... {progress}%",
         "groupTitle" to "Downloads",
         "groupText" to "{count} download(s) in progress"
     )

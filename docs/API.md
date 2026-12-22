@@ -112,6 +112,7 @@ Upload a file to a server.
 | `partSize`    | Number |          |    All    | Bytes per part with `partUrls`, the last part taking what's left. Defaults to `Math.ceil(fileSize / partUrls.length)`. The upload fails if the parts don't cover the file exactly |
 | `isAllowedOverRoaming` | Boolean   |          |  Android  | Whether this upload may proceed over a roaming connection. By default, roaming is allowed |
 | `isAllowedOverMetered` | Boolean   |          |  All  | Whether this upload may proceed over a metered (cellular) network connection. Defaults to the global `allowsCellularAccess` |
+| `androidCompleteHandlerTimeout` | Number |          |  Android  | Android 14+: how long, in milliseconds, the upload's background job keeps running after the response while it waits for `completeHandler(id)`, so the app keeps its network while it handles the result. Default `25000`, the same as iOS; `0` ends the job with the response. See [Uploads in the background](PLATFORM_NOTES.md#uploads-in-the-background-android-14) |
 
 ### Returns
 
@@ -178,6 +179,8 @@ Sets global configuration for the downloader.
 | `downloadFinished` | `'Download complete'` | — | Text shown when download completes |
 | `downloadCancel` | `'Cancel'` | — | Label of the Cancel action on the notification (Android 14+, only when `showCancelAction` is enabled) |
 | `groupTitle` | `'Downloads'` | — | Title for the group summary notification (when multiple downloads are active) |
+| `uploadTitle` | `'Upload'` | — | Title of the notification an upload's background job shows (Android 14+) |
+| `uploadProgress` | `'Uploading... {progress}%'` | `{progress}` — current percentage (0-100) | Text shown while an upload is in progress (Android 14+) |
 | `groupText` | `'{count} download(s) in progress'` | `{count}` — number of active downloads | Summary text showing how many downloads are running |
 
 ### Example
@@ -237,7 +240,7 @@ After finishing download in background you have some time to process your JS log
 
 - `jobId` (String) - The ID of the download task to complete
 
-> **Note:** Call it for every task, in both the `done` and the `error` callback, once you've processed the result. On iOS, after a background launch the library tells the OS it's finished when iOS has delivered all of the launch's events and every task that finished in it has been passed to `completeHandler`, or after 25 seconds at the latest. On Android it does nothing.
+> **Note:** Call it for every task, in both the `done` and the `error` callback, once you've processed the result. On iOS, after a background launch the library tells the OS it's finished when iOS has delivered all of the launch's events and every task that finished in it has been passed to `completeHandler`, or after 25 seconds at the latest. On Android 14+ an upload's background job ends when it's called, or after the upload's `androidCompleteHandlerTimeout` at the latest; for downloads it does nothing on Android.
 
 ---
 

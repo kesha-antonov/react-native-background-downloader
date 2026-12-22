@@ -143,6 +143,8 @@ export interface Spec extends TurboModule {
     // Upload source in parts, one URL per part (url is ignored then)
     partUrls?: string[]
     partSize?: number
+    // Android only: how long the upload's background job waits for completeHandler
+    androidCompleteHandlerTimeout?: number
     isAllowedOverRoaming: boolean
     isAllowedOverMetered: boolean
   }): void

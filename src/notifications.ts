@@ -28,5 +28,7 @@ export function getNotificationTextsForNative (): Record<string, string> {
     groupText: typeof texts.groupText === 'function'
       ? '{count} download(s) in progress' // Default pattern if function provided
       : (texts.groupText ?? '{count} download(s) in progress'),
+    uploadTitle: texts.uploadTitle ?? DEFAULT_NOTIFICATION_TEXTS.uploadTitle,
+    uploadProgress: texts.uploadProgress ?? DEFAULT_NOTIFICATION_TEXTS.uploadProgress,
   }
 }
