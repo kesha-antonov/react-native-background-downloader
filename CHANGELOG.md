@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- Android: `getExistingDownloadTasks()` cancelled downloads that other libraries of the app had started through `DownloadManager`, for example ML Kit models. It now leaves them alone
+
 ## v5.1.1
 
 ### Bug Fixes
