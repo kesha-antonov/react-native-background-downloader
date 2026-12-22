@@ -19,12 +19,14 @@ class UIDTUploadJobService : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         val id = params.extras.getString(UIDTUploadJobs.KEY_UPLOAD_ID) ?: return false
-        val notificationId = UIDTNotificationIds.progressIdFor(UIDTUploadJobs.notificationKey(id))
+        val notificationKey = UIDTUploadJobs.notificationKey(params.jobId)
+        val notificationId = UIDTNotificationIds.progressIdFor(notificationKey)
         val job = UIDTUploadJobs.RunningJob(id, this, params, notificationId)
-        // A job restarted in a new process, or one whose upload ended before it
-        // started, has nothing to cover
+        // A job restarted in a new process, or one whose upload was stopped before
+        // it started, has nothing to cover
         if (!UIDTUploadJobs.controller.onJobStarted(id, job)) {
             RNBackgroundDownloaderModuleImpl.logD(UIDTUploadJobs.TAG, "Upload job for $id has nothing to cover")
+            UIDTNotificationIds.release(notificationKey)
             return false
         }
         UIDTNotificationManager.createNotificationChannels(this)
@@ -41,10 +43,17 @@ class UIDTUploadJobService : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         val id = params.extras.getString(UIDTUploadJobs.KEY_UPLOAD_ID) ?: return false
         RNBackgroundDownloaderModuleImpl.logW(UIDTUploadJobs.TAG, "Upload job for $id stopped by the system (reason ${params.stopReason})")
-        UIDTUploadJobs.controller.onJobStopped { it.params.jobId == params.jobId }
-        UIDTNotificationIds.release(UIDTUploadJobs.notificationKey(id))
-        // The upload goes on in the process, uncovered; a new job could not be started
-        // from the background anyway
-        return false
+        // A job the user stopped stays stopped
+        val byUser = params.stopReason == JobParameters.STOP_REASON_USER
+        val transferring = UIDTUploadJobs.controller.onJobStopped(requeue = !byUser) { job ->
+            (job.params.jobId == params.jobId).also { isIt ->
+                if (isIt) synchronized(job) { job.over = true }
+            }
+        }
+        UIDTNotificationIds.release(UIDTUploadJobs.notificationKey(params.jobId))
+        // The upload goes on in the process, uncovered. The app could not schedule a
+        // new job from the background, but the system can start this one again, e.g.
+        // when the network is back: it then covers the upload, or its retry
+        return transferring && !byUser
     }
 }

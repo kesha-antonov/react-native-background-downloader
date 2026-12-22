@@ -20,6 +20,9 @@ package com.kesha_antonov.uidt
  * the job over instead, so a queue that starts its next upload when one finishes
  * keeps going after the app has left the screen.
  *
+ * A job the system stops and starts again (it lost the network, say) covers the
+ * upload it had if that one is still going, or else the oldest one without a job.
+ *
  * Kept free of Android types so the timing can be tested on the JVM: [H] is
  * whatever ends a job (a JobService plus its JobParameters in production).
  */
@@ -27,12 +30,12 @@ internal class UploadJobController<H>(
     private val finishJob: (H) -> Unit,
     private val schedule: (delayMs: Long, task: () -> Unit) -> () -> Unit,
     private val handOver: (job: H, id: String, bytesTotal: Long) -> Unit = { _, _, _ -> },
+    private val cancelPending: (id: String) -> Unit = {},
 ) {
 
-    private class Entry<H>(val holdMs: Long) {
+    private class Entry<H>(val holdMs: Long, val bytesTotal: Long) {
         var job: H? = null
         var ended = false
-        var released = false
         var cancelTimer: (() -> Unit)? = null
     }
 
@@ -53,13 +56,22 @@ internal class UploadJobController<H>(
     private val entries = mutableMapOf<String, Entry<H>>()
     private val uncovered = linkedMapOf<String, Uncovered>()
 
-    /** An upload is about to start; its job is scheduled next. */
-    fun track(id: String, holdMs: Long) {
-        val previous = synchronized(lock) {
+    /**
+     * An upload is about to start. An earlier run under the same ID hands its job
+     * on to this one, started or not: a new job could not be had from the
+     * background, where a retry or the next upload of a queue usually starts.
+     *
+     * @return true when the upload has the job of an earlier run, false when one
+     *         has to be scheduled for it.
+     */
+    fun track(id: String, holdMs: Long, bytesTotal: Long = 0): Boolean {
+        synchronized(lock) {
             uncovered.remove(id)
-            entries.put(id, Entry(holdMs))
+            val previous = entries[id]
+            previous?.cancelTimer?.invoke()
+            entries[id] = Entry<H>(holdMs, bytesTotal).also { it.job = previous?.job }
+            return previous != null
         }
-        previous?.let { finish(it) }
     }
 
     /**
@@ -74,44 +86,50 @@ internal class UploadJobController<H>(
     }
 
     /**
-     * The job started. Returns false when there is nothing left to cover - the
-     * upload is unknown (a job restarted in a new process) or over - so the
-     * service ends the job straight away.
+     * The job started. It covers the upload it was scheduled for, also when that
+     * one has ended and waits for `completeHandler`. With no such upload waiting
+     * for a job (the system restarted the job after stopping it), it covers the
+     * oldest upload that has none. Returns false when there is nothing to cover,
+     * e.g. for a job restarted in a new process, so the service ends the job
+     * straight away.
      */
     fun onJobStarted(id: String, job: H): Boolean {
-        synchronized(lock) {
-            val entry = entries[id] ?: return false
-            if (entry.ended) {
-                entries.remove(id)
-                return false
+        val next = synchronized(lock) {
+            val entry = entries[id]
+            if (entry != null && entry.job == null) {
+                entry.job = job
+                return true
             }
-            entry.job = job
-            return true
+            adoptUncovered(job) ?: return false
         }
+        handOver(job, next.first, next.second.bytesTotal)
+        return true
     }
 
     /** The job of a running upload, for progress reports. */
     fun jobOf(id: String): H? = synchronized(lock) { entries[id]?.job }
 
+    /** Every job that has started and not ended. */
+    fun startedJobs(): List<H> = synchronized(lock) { entries.values.mapNotNull { it.job } }
+
     /**
      * The upload got its response or failed. The job is held for `completeHandler`,
-     * unless it was already called or the hold is 0.
+     * unless the hold is 0. A job that has not started yet is held too: a small
+     * upload can be over before the system starts its job.
      */
     fun onTransferEnded(id: String): EndResult {
         val toFinish: Entry<H>
         synchronized(lock) {
             uncovered.remove(id)
             val entry = entries[id] ?: return EndResult.UNKNOWN
-            if (entry.job == null) {
-                entries.remove(id)
-                return EndResult.CANCEL_PENDING
-            }
-            entry.ended = true
-            if (!entry.released && entry.holdMs > 0) {
+            if (entry.ended) return EndResult.HOLDING
+            if (entry.holdMs > 0) {
+                entry.ended = true
                 entry.cancelTimer = schedule(entry.holdMs) { release(id) }
                 return EndResult.HOLDING
             }
             entries.remove(id)
+            if (entry.job == null) return EndResult.CANCEL_PENDING
             toFinish = entry
         }
         finishOrHandOver(toFinish)
@@ -119,19 +137,25 @@ internal class UploadJobController<H>(
     }
 
     /**
-     * `completeHandler` for this upload. Called before the transfer ended, it
-     * means the job ends as soon as it does.
+     * `completeHandler` for this upload, or its hold timing out. It does nothing
+     * for an upload that is still transferring: that call is for an earlier run
+     * under the same ID, e.g. when the done handler started the upload again
+     * before it called `completeHandler`.
      */
     fun release(id: String) {
         val toFinish: Entry<H>
         synchronized(lock) {
             val entry = entries[id] ?: return
-            entry.released = true
             if (!entry.ended) return
             entries.remove(id)
             toFinish = entry
         }
-        finishOrHandOver(toFinish)
+        if (toFinish.job == null) {
+            toFinish.cancelTimer?.invoke()
+            cancelPending(id)
+        } else {
+            finishOrHandOver(toFinish)
+        }
     }
 
     /**
@@ -157,14 +181,25 @@ internal class UploadJobController<H>(
     /**
      * The system stopped a job; it must not be finished again. Found by the job, not
      * the ID it was scheduled for: it may be covering another upload by now.
+     *
+     * With [requeue], an upload that is still transferring waits for another job:
+     * one that would end, or this one when the system starts it again.
+     *
+     * @return true when the job covered an upload that is still transferring.
      */
-    fun onJobStopped(isTheJob: (H) -> Boolean) {
+    fun onJobStopped(requeue: Boolean = true, isTheJob: (H) -> Boolean): Boolean {
         synchronized(lock) {
+            var transferring = false
             val stopped = entries.filterValues { entry -> entry.job?.let(isTheJob) == true }
             stopped.forEach { (id, entry) ->
                 entries.remove(id)
                 entry.cancelTimer?.invoke()
+                if (!entry.ended) {
+                    transferring = true
+                    if (requeue) uncovered[id] = Uncovered(entry.holdMs, entry.bytesTotal)
+                }
             }
+            return transferring
         }
     }
 
@@ -183,17 +218,20 @@ internal class UploadJobController<H>(
     private fun finishOrHandOver(entry: Entry<H>) {
         entry.cancelTimer?.invoke()
         val job = entry.job ?: return
-        val next = synchronized(lock) {
-            val id = uncovered.keys.firstOrNull() ?: return@synchronized null
-            val upload = uncovered.remove(id)!!
-            entries[id] = Entry<H>(upload.holdMs).also { it.job = job }
-            id to upload
-        }
+        val next = synchronized(lock) { adoptUncovered(job) }
         if (next == null) {
             finishJob(job)
         } else {
             handOver(job, next.first, next.second.bytesTotal)
         }
+    }
+
+    /** Give [job] to the oldest upload that has none. Call with [lock] held. */
+    private fun adoptUncovered(job: H): Pair<String, Uncovered>? {
+        val id = uncovered.keys.firstOrNull() ?: return null
+        val upload = uncovered.remove(id)!!
+        entries[id] = Entry<H>(upload.holdMs, upload.bytesTotal).also { it.job = job }
+        return id to upload
     }
 
     private fun finish(entry: Entry<H>) {

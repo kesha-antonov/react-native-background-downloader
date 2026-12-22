@@ -77,12 +77,31 @@ class UIDTUploadJobsTest {
     }
 
     @Test
-    fun `an upload that ends before its job starts leaves no job behind`() {
+    fun `an upload that ends before its job starts keeps the job until completeHandler`() {
         UIDTUploadJobs.start(context, "up-1", bytesTotal = 1)
+
+        UIDTUploadJobs.onTransferEnded(context, "up-1")
+        assertEquals(listOf("up-1"), uploadJobIds())
+
+        UIDTUploadJobs.release("up-1")
+        assertTrue(uploadJobIds().isEmpty())
+    }
+
+    @Test
+    fun `an upload with no hold that ends before its job starts leaves no job behind`() {
+        UIDTUploadJobs.start(context, "up-1", bytesTotal = 1, holdMs = 0)
 
         UIDTUploadJobs.onTransferEnded(context, "up-1")
 
         assertTrue(uploadJobIds().isEmpty())
+    }
+
+    @Test
+    fun `uploads leave the rest of the app room in the job quota`() {
+        val started = (1..150).count { UIDTUploadJobs.start(context, "up-$it", bytesTotal = 1) }
+
+        assertTrue(started in 1 until 150)
+        assertEquals(started, jobScheduler.allPendingJobs.size)
     }
 
     @Test

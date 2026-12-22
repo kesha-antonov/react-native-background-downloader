@@ -50,15 +50,23 @@ internal object UIDTUploadJobs {
     ) {
         @Volatile var covering = id
         @Volatile var lastReportAt = 0L
+        /** Set under the job's own lock: nothing is reported against a job that is over. */
+        var over = false
     }
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
+    /** For the pending job of an upload whose hold times out. */
+    @Volatile private var appContext: Context? = null
+
     internal val controller = UploadJobController<RunningJob>(
         finishJob = { job ->
             RNBackgroundDownloaderModuleImpl.logD(TAG, "Upload job for ${job.covering} finished")
-            job.service.jobFinished(job.params, false)
-            UIDTNotificationIds.release(notificationKey(job.id))
+            synchronized(job) {
+                job.over = true
+                job.service.jobFinished(job.params, false)
+            }
+            UIDTNotificationIds.release(notificationKey(job.params.jobId))
         },
         schedule = { delayMs, task ->
             val runnable = Runnable { task() }
@@ -68,14 +76,19 @@ internal object UIDTUploadJobs {
         handOver = { job, id, bytesTotal ->
             RNBackgroundDownloaderModuleImpl.logD(TAG, "Upload job for ${job.covering} now covers $id, which has no job of its own")
             job.covering = id
-            job.lastReportAt = 0L
-            try {
-                job.service.updateEstimatedNetworkBytes(job.params, 0, bytesTotal.coerceAtLeast(0))
-            } catch (e: Exception) {
-                RNBackgroundDownloaderModuleImpl.logW(TAG, "Could not update the estimated bytes for $id: ${e.message}")
-            }
+            updateEstimatedBytes(job, id, bytesTotal)
         },
+        cancelPending = { id -> appContext?.let { cancelPending(it, id) } },
     )
+
+    private fun updateEstimatedBytes(job: RunningJob, id: String, bytesTotal: Long) {
+        job.lastReportAt = 0L
+        try {
+            job.service.updateEstimatedNetworkBytes(job.params, 0, bytesTotal.coerceAtLeast(0))
+        } catch (e: Exception) {
+            RNBackgroundDownloaderModuleImpl.logW(TAG, "Could not update the estimated bytes for $id: ${e.message}")
+        }
+    }
 
     private fun jobScheduler(context: Context): JobScheduler =
         context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
@@ -97,8 +110,21 @@ internal object UIDTUploadJobs {
     /** The key the job-ID allocator knows an upload by, apart from a download with the same ID. */
     private fun reservationKey(id: String) = "upload:$id"
 
-    /** The key the notification-ID allocator knows an upload by. */
-    fun notificationKey(id: String) = "upload:$id"
+    /**
+     * The key the notification-ID allocator knows an upload job by. It is the job's,
+     * not the upload's: a job handed over to another upload keeps its notification
+     * while the upload it was scheduled for may start again with a new job.
+     */
+    fun notificationKey(jobId: Int) = "upload-job:$jobId"
+
+    /**
+     * The scheduled jobs of an upload that have not started. A started one is ended
+     * through the controller, and may be covering another upload by now.
+     */
+    private fun notStartedJobs(pending: List<JobInfo>?, id: String): List<JobInfo> {
+        val started = controller.startedJobs().mapTo(mutableSetOf()) { it.params.jobId }
+        return pending.orEmpty().filter { uploadIdOf(it) == id && it.id !in started }
+    }
 
     /**
      * Schedule the job that covers an upload which is about to start.
@@ -106,14 +132,29 @@ internal object UIDTUploadJobs {
      * @return whether the upload got a job.
      */
     fun start(context: Context, id: String, bytesTotal: Long, holdMs: Long = DEFAULT_HOLD_MS): Boolean {
+        appContext = context.applicationContext
         val jobScheduler = jobScheduler(context)
         val pending = pendingJobs(jobScheduler)
-        // A restarted upload replaces the job of its previous run
-        pending?.filter { uploadIdOf(it) == id }?.forEach { jobScheduler.cancel(it.id) }
-        controller.track(id, holdMs)
+        // A restarted upload keeps the job of its previous run: from the background
+        // it could not get another one
+        val keepsJob = controller.track(id, holdMs, bytesTotal)
+        controller.jobOf(id)?.let { job ->
+            updateEstimatedBytes(job, id, bytesTotal)
+            return true
+        }
+        val stale = notStartedJobs(pending, id)
+        if (keepsJob && stale.isNotEmpty()) return true
+        stale.forEach { jobScheduler.cancel(it.id) }
+        val live = pending?.filter { it !in stale }
+
+        // Leave the rest of the app room in its job quota, as downloads do
+        if (!UIDTJobManager.hasFreeJobSlot(live)) {
+            runUncovered(id, holdMs, bytesTotal)
+            return false
+        }
 
         val key = reservationKey(id)
-        val jobId = UIDTJobIds.reserveJobId(key, pending?.filter { uploadIdOf(it) != id })
+        val jobId = UIDTJobIds.reserveJobId(key, live)
         if (jobId == null) {
             RNBackgroundDownloaderModuleImpl.logW(TAG, "No free job ID for upload $id")
             runUncovered(id, holdMs, bytesTotal)
@@ -160,12 +201,17 @@ internal object UIDTUploadJobs {
         val now = SystemClock.elapsedRealtime()
         if (now - job.lastReportAt < PROGRESS_REPORT_INTERVAL_MS) return
         job.lastReportAt = now
-        try {
-            job.service.updateTransferredNetworkBytes(job.params, 0, bytesUploaded)
-        } catch (e: Exception) {
-            RNBackgroundDownloaderModuleImpl.logW(TAG, "Could not report upload progress for $id: ${e.message}")
+        // Not against a job that pause or stop ended meanwhile on another thread: its
+        // notification is gone, and posting it again would leave it there for good
+        synchronized(job) {
+            if (job.over || job.covering != id) return
+            try {
+                job.service.updateTransferredNetworkBytes(job.params, 0, bytesUploaded)
+            } catch (e: Exception) {
+                RNBackgroundDownloaderModuleImpl.logW(TAG, "Could not report upload progress for $id: ${e.message}")
+            }
+            UIDTNotificationManager.updateUploadNotification(context, job.notificationId, bytesUploaded, bytesTotal)
         }
-        UIDTNotificationManager.updateUploadNotification(context, job.notificationId, bytesUploaded, bytesTotal)
     }
 
     fun onTransferEnded(context: Context, id: String) {
@@ -188,6 +234,6 @@ internal object UIDTUploadJobs {
 
     private fun cancelPending(context: Context, id: String) {
         val jobScheduler = jobScheduler(context)
-        pendingJobs(jobScheduler)?.filter { uploadIdOf(it) == id }?.forEach { jobScheduler.cancel(it.id) }
+        notStartedJobs(pendingJobs(jobScheduler), id).forEach { jobScheduler.cancel(it.id) }
     }
 }

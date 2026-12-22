@@ -18,6 +18,7 @@ class UploadJobControllerTest {
     private val handedOver = mutableListOf<Triple<String, String, Long>>()
     private val timers = mutableListOf<Pair<Long, () -> Unit>>()
     private var cancelledTimers = 0
+    private val cancelledPending = mutableListOf<String>()
 
     private lateinit var controller: UploadJobController<String>
 
@@ -27,6 +28,7 @@ class UploadJobControllerTest {
         handedOver.clear()
         timers.clear()
         cancelledTimers = 0
+        cancelledPending.clear()
         controller = UploadJobController(
             finishJob = { finished += it },
             schedule = { delayMs, task ->
@@ -34,6 +36,7 @@ class UploadJobControllerTest {
                 ({ cancelledTimers++ })
             },
             handOver = { job, id, bytesTotal -> handedOver += Triple(job, id, bytesTotal) },
+            cancelPending = { cancelledPending += it },
         )
     }
 
@@ -67,14 +70,31 @@ class UploadJobControllerTest {
     }
 
     @Test
-    fun `completeHandler before the response ends the job with it`() {
+    fun `completeHandler for an upload that is still transferring changes nothing`() {
         startedUpload()
         controller.release("a")
         assertTrue(finished.isEmpty())
 
-        assertEquals(UploadJobController.EndResult.FINISHED, controller.onTransferEnded("a"))
+        assertEquals(UploadJobController.EndResult.HOLDING, controller.onTransferEnded("a"))
+        assertTrue(finished.isEmpty())
+        assertEquals(1, timers.size)
+    }
+
+    @Test
+    fun `an upload started again from its done handler keeps the job and its own hold`() {
+        startedUpload()
+        controller.onTransferEnded("a")
+
+        // The done handler starts the upload again, then calls completeHandler
+        assertTrue(controller.track("a", 25_000))
+        controller.release("a")
+
+        assertTrue(finished.isEmpty())
+        assertEquals(1, cancelledTimers)
+        assertEquals("job-a", controller.jobOf("a"))
+        assertEquals(UploadJobController.EndResult.HOLDING, controller.onTransferEnded("a"))
+        controller.release("a")
         assertEquals(listOf("job-a"), finished)
-        assertTrue(timers.isEmpty())
     }
 
     @Test
@@ -108,8 +128,33 @@ class UploadJobControllerTest {
     }
 
     @Test
-    fun `an upload that ends before its job starts asks for the pending job to be cancelled`() {
+    fun `an upload that ends before its job starts is still held by it`() {
         controller.track("a", 25_000)
+
+        assertEquals(UploadJobController.EndResult.HOLDING, controller.onTransferEnded("a"))
+        assertTrue(controller.onJobStarted("a", "job-a"))
+        assertTrue(finished.isEmpty())
+
+        controller.release("a")
+        assertEquals(listOf("job-a"), finished)
+        assertTrue(cancelledPending.isEmpty())
+    }
+
+    @Test
+    fun `completeHandler before the job of a finished upload starts cancels the pending job`() {
+        controller.track("a", 25_000)
+        controller.onTransferEnded("a")
+
+        controller.release("a")
+
+        assertEquals(listOf("a"), cancelledPending)
+        assertFalse(controller.onJobStarted("a", "job-a"))
+        assertTrue(finished.isEmpty())
+    }
+
+    @Test
+    fun `an upload with a hold of 0 that ends before its job starts asks for it to be cancelled`() {
+        controller.track("a", 0)
 
         assertEquals(UploadJobController.EndResult.CANCEL_PENDING, controller.onTransferEnded("a"))
         assertFalse(controller.onJobStarted("a", "job-a"))
@@ -144,14 +189,79 @@ class UploadJobControllerTest {
     }
 
     @Test
-    fun `restarting an upload ends the job of its previous run`() {
-        startedUpload()
+    fun `restarting an upload keeps the job of its previous run`() {
+        assertFalse(controller.track("a", 25_000))
+        assertTrue(controller.onJobStarted("a", "job-a"))
 
+        assertTrue(controller.track("a", 25_000))
+
+        assertTrue(finished.isEmpty())
+        assertEquals("job-a", controller.jobOf("a"))
+    }
+
+    @Test
+    fun `restarting an upload whose job has not started keeps waiting for that job`() {
         controller.track("a", 25_000)
 
-        assertEquals(listOf("job-a"), finished)
-        assertTrue(controller.onJobStarted("a", "job-a-2"))
-        assertEquals("job-a-2", controller.jobOf("a"))
+        assertTrue(controller.track("a", 25_000))
+
+        assertTrue(controller.onJobStarted("a", "job-a"))
+        assertEquals("job-a", controller.jobOf("a"))
+    }
+
+    @Test
+    fun `an upload whose job the system stopped is covered by the next job that would end`() {
+        startedUpload("a")
+        startedUpload("b")
+
+        assertTrue(controller.onJobStopped { it == "job-a" })
+        controller.onTransferEnded("b")
+        controller.release("b")
+
+        assertTrue(finished.isEmpty())
+        assertEquals("job-b", controller.jobOf("a"))
+    }
+
+    @Test
+    fun `a job the system starts again covers the upload it had`() {
+        controller.track("a", 25_000, bytesTotal = 700)
+        controller.onJobStarted("a", "job-a")
+        controller.onJobStopped { it == "job-a" }
+
+        assertTrue(controller.onJobStarted("a", "job-a-again"))
+
+        assertEquals("job-a-again", controller.jobOf("a"))
+        assertEquals(listOf(Triple("job-a-again", "a", 700L)), handedOver)
+    }
+
+    @Test
+    fun `a job the user stopped leaves its upload without one`() {
+        startedUpload("a")
+        startedUpload("b")
+
+        assertTrue(controller.onJobStopped(requeue = false) { it == "job-a" })
+        controller.onTransferEnded("b")
+        controller.release("b")
+
+        assertEquals(listOf("job-b"), finished)
+        assertFalse(controller.onJobStarted("a", "job-a-again"))
+    }
+
+    @Test
+    fun `a stopped job whose upload had ended has nothing to come back for`() {
+        startedUpload()
+        controller.onTransferEnded("a")
+
+        assertFalse(controller.onJobStopped { it == "job-a" })
+        assertFalse(controller.onJobStarted("a", "job-a-again"))
+    }
+
+    @Test
+    fun `started jobs are listed, pending ones are not`() {
+        startedUpload("a")
+        controller.track("b", 25_000)
+
+        assertEquals(listOf("job-a"), controller.startedJobs())
     }
 
     @Test
