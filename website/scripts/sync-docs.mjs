@@ -282,8 +282,9 @@ function linkTo (k, pageId) {
 /** Rewrites README/GitHub-relative links to links between generated pages. */
 function rewriteLinks (markdown, pageId) {
   const fileRoutes = [
-    [/\]\(\.?\/?docs\/API\.md(#[^)]*)?\)/g, 'api'],
-    [/\]\(\.?\/?docs\/PLATFORM_NOTES\.md(#[^)]*)?\)/g, 'platform-notes'],
+    // With docs/ from the README, without it between the files in docs/
+    [/\]\(\.?\/?(?:docs\/)?API\.md(#[^)]*)?\)/g, 'api'],
+    [/\]\(\.?\/?(?:docs\/)?PLATFORM_NOTES\.md(#[^)]*)?\)/g, 'platform-notes'],
     [/\]\(\.?\.?\/?MIGRATION\.md(#[^)]*)?\)/g, 'migration'],
   ]
 
