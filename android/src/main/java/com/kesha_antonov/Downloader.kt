@@ -32,6 +32,7 @@ class Downloader(private val context: Context, private val storageManager: com.k
 
   companion object {
     private const val TAG = "RNBackgroundDownloader"
+    private const val HTTP_RANGE_NOT_SATISFIABLE = 416
   }
 
   val downloadManager: DownloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -163,7 +164,7 @@ class Downloader(private val context: Context, private val storageManager: com.k
    * Clean up any stale state for a download ID before starting.
    * This handles cases where a previous download was interrupted without proper cleanup.
    */
-  fun cleanupStaleState(configId: String) {
+  fun cleanupStaleState(configId: String, destination: String) {
     // A cancel kept from the notification (CancelDownloadReceiver) belongs to the
     // download this one replaces, and would otherwise report the new one as cancelled
     storageManager?.removeCancelledDownload(configId)
@@ -177,6 +178,13 @@ class Downloader(private val context: Context, private val storageManager: com.k
       if (destFile.exists()) {
         destFile.delete()
       }
+    }
+    // A failed or paused download with another ID but the same destination loses its
+    // partial file to this one. Forget it, or stopping it would delete the new file
+    val replaced = pausedDownloads.filterValues { it.destination == destination }.keys
+    if (replaced.isNotEmpty()) {
+      replaced.forEach { pausedDownloads.remove(it) }
+      savePausedDownloads()
     }
   }
 
@@ -301,6 +309,9 @@ class Downloader(private val context: Context, private val storageManager: com.k
     } else {
       pausedInfo
     }
+
+    // Progress saves the next snapshot, but the resume can fail before any
+    saveActiveDownloadSnapshot(resumeInfo)
 
     // Start the foreground service for background download
     startDownloadService(resumeInfo, listener)
@@ -469,6 +480,8 @@ class Downloader(private val context: Context, private val storageManager: com.k
       val removed = pausedDownloads.remove(configId)
       if (removed != null) {
         savePausedDownloads()
+        // Progress saves the next snapshot, but the resume can fail before any
+        saveActiveDownloadSnapshot(removed)
       }
     }
     return resumed
@@ -552,6 +565,28 @@ class Downloader(private val context: Context, private val storageManager: com.k
    */
   fun removeActiveDownloadSnapshot(configId: String) {
     storageManager?.removeActiveDownload(configId)
+  }
+
+  /**
+   * Keep a failed download as a paused one, so it can continue from its partial file once
+   * the cause is gone (a full disk, an HTTP 503). Stopping it discards the file.
+   *
+   * @return whether there was anything to keep.
+   */
+  fun keepFailedDownload(configId: String, errorCode: Int): Boolean {
+    // The server refused to continue from these bytes, and would again
+    if (errorCode == HTTP_RANGE_NOT_SATISFIABLE) return false
+
+    val snapshot = storageManager?.loadActiveDownloads()?.get(configId) ?: return false
+    // It never got a response, so a file at the destination is from before this download
+    if (snapshot.bytesDownloaded <= 0 && snapshot.bytesTotal <= 0) return false
+
+    // The snapshot's byte count lags the file
+    val fileLength = File(snapshot.destination).length()
+    if (fileLength <= 0) return false
+
+    savePausedDownloadState(snapshot.copy(bytesDownloaded = fileLength))
+    return true
   }
 
   /**

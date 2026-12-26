@@ -194,7 +194,7 @@ class CancelDownloadReceiverTest {
         assertTrue(storage.loadCancelledDownloads().containsKey("restarted"))
 
         // What download() does before it starts a download
-        Downloader(context, storage).cleanupStaleState("restarted")
+        Downloader(context, storage).cleanupStaleState("restarted", "/unused")
 
         assertFalse(storage.loadCancelledDownloads().containsKey("restarted"))
     }

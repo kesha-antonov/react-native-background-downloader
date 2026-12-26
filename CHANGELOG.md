@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- Android: a connection lost before the response headers arrived ("unexpected end of stream on ...") failed the download. It is now retried like one lost during the body ([#199](https://github.com/kesha-antonov/react-native-background-downloader/issues/199)). Thanks [@isipisi89](https://github.com/isipisi89)
+- Android: a download that failed, for example on a full disk or an HTTP 503, lost its partial file. `resume()` now continues it, also after an app restart, when `getExistingDownloadTasks()` returns it as `PAUSED`. Call `stop()` to discard it ([#198](https://github.com/kesha-antonov/react-native-background-downloader/issues/198)). Thanks [@isipisi89](https://github.com/isipisi89)
+- Android: a download resumed after an app restart lost its metadata if the app was killed again
+- A task resumed or created again with the same id in the `error` handler got no more events
+
 ## v5.2.0
 
 ### Features

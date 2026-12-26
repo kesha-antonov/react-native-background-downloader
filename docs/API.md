@@ -271,18 +271,18 @@ Use these methods to stay updated on what's happening with the task. All callbac
 | `begin`    | `{ expectedBytes: number, headers: Record<string, string \| null> }` | Called once, when the first byte is received; not again on resume. 💡 This is a good place to check if the device has enough storage space for this download |
 | `progress` | `{ bytesDownloaded: number, bytesTotal: number }` | Called based on progressInterval (default: every 1000ms) so you can update your progress bar accordingly. **Note:** `bytesTotal` will be `-1` if the server does not provide a `Content-Length` header |
 | `done`     | `{ location: string, bytesDownloaded: number, bytesTotal: number }` | Called when the download is done, the file is at the destination you've set. `location` is the final file path. **Note:** `bytesTotal` will be `-1` if the server did not provide a `Content-Length` header |
-| `error`    | `{ error: string, errorCode: number }` | Called when the download stops due to an error. A download the network cuts off (a stall, a dropped connection, a timeout) first continues from where it stopped, a few times; `error` fires only if that doesn't get data through |
+| `error`    | `{ error: string, errorCode: number }` | Called when the download stops due to an error. A download the network cuts off (a stall, a dropped connection, a timeout) first continues from where it stopped, a few times; `error` fires only if that doesn't get data through. On Android you can then [resume](#resume-promisevoid) the task |
 
 ### Methods
 
 #### `setDownloadParams(params): Promise<boolean>`
 
-Updates the download parameters. If the task is paused, this will also update headers in the native layer, allowing you to refresh authentication tokens before resuming.
+Updates the download parameters. If the task is paused (or, on Android, failed), this will also update headers in the native layer, allowing you to refresh authentication tokens before resuming.
 
 **Parameters:**
 - `params` (DownloadParams) - The new download parameters. Same structure as options passed to `createDownloadTask()`
 
-**Returns:** `Promise<boolean>` - Resolves to `true` if native headers were updated (task was paused), `false` otherwise.
+**Returns:** `Promise<boolean>` - Resolves to `true` if native headers were updated (task was paused, or failed on Android), `false` otherwise.
 
 **Example:**
 ```javascript
@@ -315,6 +315,8 @@ Pauses the download. Returns a promise that resolves when the pause operation is
 Resumes a paused download. Returns a promise that resolves when the resume operation is complete.
 
 > **Note:** On Android, this uses HTTP Range headers to resume from the last downloaded byte position. If the server doesn't support range requests, the download will restart from the beginning.
+
+> **After an error (Android):** A download that failed with part of its file on disk, for example on a full disk or an HTTP 503, can be resumed too, once the cause is gone. After an app restart `getExistingDownloadTasks()` returns it as `PAUSED`. Call `stop()` if you don't want it any more: that removes the partial file. Starting a new download with the same id or destination starts over. Nothing is kept if the server refused the range (HTTP 416) or if the download ran through the system's `DownloadManager`, which removes the file itself.
 
 #### `stop(): Promise<void>`
 
