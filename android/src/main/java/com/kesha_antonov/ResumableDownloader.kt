@@ -461,12 +461,15 @@ class ResumableDownloader {
     }
   }
 
-  private fun isNetworkFailure(e: Exception): Boolean =
+  internal fun isNetworkFailure(e: Exception): Boolean =
     e is java.net.SocketException ||
       e is java.net.UnknownHostException ||
       e is java.io.EOFException ||
       // "unexpected end of stream" when the connection drops mid-body
-      e is java.net.ProtocolException
+      e is java.net.ProtocolException ||
+      // "unexpected end of stream on ..." when it drops before the response headers: a
+      // plain IOException caused by an EOFException
+      e.cause is java.io.EOFException
 
   /**
    * Execute the download and return a DownloadResult.

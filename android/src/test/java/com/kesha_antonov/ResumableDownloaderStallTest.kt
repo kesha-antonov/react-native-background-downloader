@@ -7,6 +7,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -16,7 +17,9 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.EOFException
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -141,5 +144,15 @@ class ResumableDownloaderStallTest {
         download("unreachable")
 
         assertEquals(DownloadConstants.ERR_TIMED_OUT, errorCode)
+    }
+
+    @Test
+    fun `a connection lost before the response headers is a network failure`() {
+        val downloader = ResumableDownloader()
+        // What Android's HttpURLConnection throws then; the JVM's own throws a SocketException
+        val lost = IOException("unexpected end of stream on com.android.okhttp.Address@0", EOFException("\\n not found"))
+
+        assertTrue(downloader.isNetworkFailure(lost))
+        assertFalse(downloader.isNetworkFailure(IOException("write failed: ENOSPC (No space left on device)")))
     }
 }
