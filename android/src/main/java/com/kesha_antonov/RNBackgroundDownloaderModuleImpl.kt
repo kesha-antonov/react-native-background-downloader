@@ -260,12 +260,14 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
     override fun onError(id: String, error: String, errorCode: Int) {
       // Drop any buffered progress for this task so it cannot arrive in JS after downloadFailed
       progressReporter.clearPendingReport(id)
-      eventEmitter.emitFailed(id, error, errorCode)
 
-      // Clean up all download state
+      // Clean up all download state, except for what a resume needs. Before the event, as
+      // its handler may resume the task or start it again
       synchronized(sharedLock) {
-        cleanupDownloadState(id)
+        val isKept = downloader.keepFailedDownload(id, errorCode)
+        cleanupDownloadState(id, removePausedState = !isKept)
       }
+      eventEmitter.emitFailed(id, error, errorCode)
     }
   }
 
@@ -785,7 +787,7 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
       val config = RNBGDTaskConfig(id, url, destination, metadataValue, isAllowedOverMetered = isAllowedOverMetered)
       synchronized(sharedLock) {
         // Clean up any stale state from previous downloads with the same ID
-        downloader.cleanupStaleState(id)
+        downloader.cleanupStaleState(id, destination)
         // Clear any stale progress data and initialize tracking for new download
         progressReporter.clearDownloadState(id)
         progressReporter.initializeDownload(id)
@@ -817,7 +819,7 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
       )
       synchronized(sharedLock) {
         // Clean up any stale state from previous downloads with the same ID
-        downloader.cleanupStaleState(id)
+        downloader.cleanupStaleState(id, destination)
         // Clear any stale progress data and initialize tracking for new download
         progressReporter.clearDownloadState(id)
         progressReporter.initializeDownload(id)
@@ -1036,6 +1038,13 @@ class RNBackgroundDownloaderModuleImpl(private val reactContext: ReactApplicatio
 
       // Check if we have saved paused state from a DownloadManager download
       if (downloader.isPaused(configId)) {
+        // Not in memory after an app restart or an error, and the recovery snapshots of
+        // the resumed download are made from these
+        downloader.getPausedInfo(configId)?.let {
+          configIdToHeaders[configId] = it.headers
+          configIdToMetadata[configId] = it.metadata
+          configIdToIsAllowedOverMetered[configId] = it.isAllowedOverMetered
+        }
         val resumed = downloader.resume(configId, resumableDownloadListener)
         if (resumed) {
           logD(NAME, "Resumed download via ResumableDownloader: $configId")

@@ -240,11 +240,12 @@ function initializeEventListeners () {
       const { id, ...rest } = data
       log('downloadFailed', id, rest)
       const task = tasksMap.get(id)
+      // Before the handler, which may resume the task or create a new one with this id
+      tasksMap.delete(id)
       if (!task)
         log('downloadFailed: task not found in tasksMap', id)
       else
         task.onError(rest)
-      tasksMap.delete(id)
     }))
 
     // Upload events for new architecture (optional - may not exist in all versions)
@@ -333,11 +334,12 @@ function initializeEventListeners () {
         const { id, ...rest } = data
         log('downloadFailed', id, rest)
         const task = tasksMap.get(id)
+        // Before the handler, which may resume the task or create a new one with this id
+        tasksMap.delete(id)
         if (!task)
           log('downloadFailed: task not found in tasksMap', id)
         else
           task.onError(rest)
-        tasksMap.delete(id)
       })
     )
 

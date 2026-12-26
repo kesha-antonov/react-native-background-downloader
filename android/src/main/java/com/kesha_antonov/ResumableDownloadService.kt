@@ -172,8 +172,10 @@ class ResumableDownloadService : Service() {
             logStale("onError (after network grace check)")
             return
           }
-          listener?.onError(id, error, errorCode)
+          // Before the event: its handler may resume or restart the download, and that
+          // new job must not be the one removed here
           cleanupTerminalDownload(id)
+          listener?.onError(id, error, errorCode)
         } else {
           logStale("onError")
         }
