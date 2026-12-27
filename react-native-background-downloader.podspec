@@ -17,8 +17,6 @@ Pod::Spec.new do |s|
 
   s.source_files = 'ios/**/*.{h,m,mm,swift}'
   s.exclude_files = 'ios/Tests/**/*'
-  # React Native Core dependency
-  install_modules_dependencies(s)
 
   # MMKV is used for persistent download state storage on iOS
   # Using MMKV (Objective-C wrapper) which depends on MMKVCore.
@@ -58,4 +56,7 @@ Pod::Spec.new do |s|
       "CLANG_CXX_LANGUAGE_STANDARD" => "c++17"
     }
   end
+
+  # Let React Native merge its required compiler flags and header paths.
+  install_modules_dependencies(s)
 end

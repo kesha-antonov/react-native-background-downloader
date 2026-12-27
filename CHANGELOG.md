@@ -6,6 +6,7 @@
 
 - iOS: a download that finished while the app wasn't running was saved, but the app never heard about it: no `done` event, and `getExistingDownloadTasks()` didn't return it. It now comes back once as a `DONE` task with its metadata, as on Android
 - iOS: a paused download could disappear when another download was started or resumed after an app restart
+- iOS: the build could fail with a missing Folly header, because the podspec overwrote the compiler flags and header search paths set by React Native ([#201](https://github.com/kesha-antonov/react-native-background-downloader/issues/201), [#202](https://github.com/kesha-antonov/react-native-background-downloader/pull/202)). Thanks [@kostia-lev](https://github.com/kostia-lev)
 
 ## v5.3.0
 
