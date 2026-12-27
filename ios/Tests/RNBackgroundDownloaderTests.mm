@@ -28,6 +28,7 @@
 - (BOOL)copyRangeOfFile:(NSString *)source offset:(long long)offset length:(long long)length toPath:(NSString *)path;
 - (void)migrateLegacyKeys;
 - (void)processPendingMoves;
+- (BOOL)saveResumeData:(NSData *)resumeData forTaskId:(NSString *)taskId;
 - (BOOL)stageAndDeferMoveForConfig:(RNBGDTaskConfig *)taskConfig location:(NSURL *)location destination:(NSURL *)destinationURL bytesDownloaded:(int64_t)bytesDownloaded bytesTotal:(int64_t)bytesTotal;
 #ifndef RCT_NEW_ARCH_ENABLED
 - (void)download:(NSDictionary *)options;
@@ -1124,6 +1125,85 @@ static NSString *const kUnreachableURL = @"http://127.0.0.1:9/file.zip";
     NSDictionary *listed = [self existingDownloadWithId:identifier in:self.module];
     XCTAssertEqualObjects(listed[@"state"], @(NSURLSessionTaskStateCompleted));
     XCTAssertEqualObjects(listed[@"metadata"], @"{\"title\":\"Episode 1\"}");
+}
+
+#pragma mark - Paused downloads and reused task identifiers
+
+- (NSURLSessionDownloadTask *)startUnreachableDownload:(NSString *)identifier
+{
+    [self download:@{@"id": identifier, @"url": kUnreachableURL, @"destination": [self documentsPath:identifier], @"metadata": @"{}", @"isAllowedOverRoaming": @NO, @"isAllowedOverMetered": @YES}];
+    [self waitFor:^BOOL { return [self taskForId:identifier] != nil; } description:@"download task created"];
+    return [self taskForId:identifier];
+}
+
+// A download paused before a relaunch: only its config and its resume data file are left
+- (void)addPausedDownloadWithId:(NSString *)identifier key:(NSUInteger)key
+{
+    RNBGDTaskConfig *config = [self addConfigWithId:identifier key:key];
+    config.destination = [self documentsPath:identifier];
+    config.hasResumeData = YES;
+    @synchronized ([self lock]) {
+        [self.module saveResumeData:self.resumeData forTaskId:identifier];
+    }
+    RNBackgroundDownloader *module = self.module;
+    [self addTeardownBlock:^{
+        [module stopTaskInternal:identifier resolve:^(id result) {} reject:^(NSString *code, NSString *message, NSError *error) {}];
+    }];
+}
+
+// iOS numbers a session's tasks again after a relaunch, so a new download can get the
+// number that a paused one is saved under
+- (void)testANewDownloadKeepsAPausedOneSavedUnderItsTaskIdentifier
+{
+    XCTSkipIf([self backgroundSessionTestsSkipped], @"nsurlsessiond doesn't serve this test process on CI");
+    NSUInteger next = [self startUnreachableDownload:[self uniqueId:@"first"]].taskIdentifier + 1;
+    NSString *paused = [self uniqueId:@"paused"];
+    [self addPausedDownloadWithId:paused key:next];
+
+    NSString *started = [self uniqueId:@"second"];
+    XCTAssertEqual([self startUnreachableDownload:started].taskIdentifier, next);
+
+    XCTAssertEqualObjects([self existingDownloadWithId:paused in:self.module][@"state"], @(NSURLSessionTaskStateCanceling));
+    XCTAssertNotNil([self existingDownloadWithId:started in:self.module]);
+
+    // Also after the app is killed again
+    id sessionDelegate = [NSClassFromString(@"RNBGDSessionDelegate") valueForKey:@"shared"];
+    RNBGDRecordingDownloader *relaunched = [RNBGDRecordingDownloader new];
+    relaunched.failures = [NSMutableArray new];
+    XCTAssertEqualObjects([self existingDownloadWithId:paused in:relaunched][@"state"], @(NSURLSessionTaskStateCanceling));
+    [sessionDelegate setValue:self.module forKey:@"target"];
+}
+
+- (void)testAResumedDownloadKeepsAPausedOneSavedUnderItsTaskIdentifier
+{
+    XCTSkipIf([self backgroundSessionTestsSkipped], @"nsurlsessiond doesn't serve this test process on CI");
+    NSUInteger next = [self startUnreachableDownload:[self uniqueId:@"first"]].taskIdentifier + 1;
+    NSString *paused = [self uniqueId:@"paused"];
+    NSString *resumed = [self uniqueId:@"resumed"];
+    [self addPausedDownloadWithId:paused key:next];
+    [self addPausedDownloadWithId:resumed key:900301];
+
+    [self.module resumeTaskInternal:resumed resolve:^(id result) {} reject:^(NSString *code, NSString *message, NSError *error) {}];
+    XCTAssertEqual([self taskForId:resumed].taskIdentifier, next);
+
+    @synchronized ([self lock]) {
+        XCTAssertEqualObjects(self.taskToConfigMap[@(next)].id, resumed);
+    }
+    XCTAssertEqualObjects([self existingDownloadWithId:paused in:self.module][@"state"], @(NSURLSessionTaskStateCanceling));
+}
+
+- (void)testADownloadStartedAgainReplacesItsPausedConfig
+{
+    XCTSkipIf([self backgroundSessionTestsSkipped], @"nsurlsessiond doesn't serve this test process on CI");
+    NSString *identifier = [self uniqueId:@"again"];
+    [self addPausedDownloadWithId:identifier key:900302];
+
+    NSUInteger key = [self startUnreachableDownload:identifier].taskIdentifier;
+
+    @synchronized ([self lock]) {
+        XCTAssertNil(self.taskToConfigMap[@900302]);
+        XCTAssertEqualObjects(self.taskToConfigMap[@(key)].id, identifier);
+    }
 }
 
 @end

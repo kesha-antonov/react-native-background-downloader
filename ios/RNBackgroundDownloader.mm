@@ -212,6 +212,29 @@ RCT_EXPORT_MODULE();
     return taskToConfigMap[@(task.taskIdentifier)];
 }
 
+// The only way to add a download to taskToConfigMap. After a relaunch the session can give a
+// new task the identifier that a paused download is saved under. That download has no task,
+// so it moves to a negative key, which no task has. Must hold sharedLock
+- (void)setConfig:(RNBGDTaskConfig *)taskConfig forTask:(NSURLSessionTask *)task {
+    NSNumber *key = @(task.taskIdentifier);
+    NSNumber *oldKey = nil;
+    while ((oldKey = [self findTaskKeyById:taskConfig.id]) != nil) {
+        [taskToConfigMap removeObjectForKey:oldKey];
+    }
+
+    RNBGDTaskConfig *paused = taskToConfigMap[key];
+    if (paused.hasResumeData) {
+        NSInteger freeKey = -1;
+        while (taskToConfigMap[@(freeKey)] != nil) {
+            freeKey--;
+        }
+        taskToConfigMap[@(freeKey)] = paused;
+        // Its task, if any, was of an earlier session: pause, resume and stop go by its id
+        [idToTaskMap removeObjectForKey:paused.id];
+    }
+    taskToConfigMap[key] = taskConfig;
+}
+
 - (RNBGDUploadTaskConfig *)uploadConfigForTask:(NSURLSessionTask *)task {
     return uploadTaskToConfigMap[@(task.taskIdentifier)];
 }
@@ -715,7 +738,7 @@ static const int kMaxEventRetries = 50;  // 50 retries * 100ms = 5 seconds max w
     [taskToConfigMap removeObjectForKey:@(oldTask.taskIdentifier)];
     taskConfig.state = NSURLSessionTaskStateRunning;
     taskConfig.errorCode = 0;
-    taskToConfigMap[@(newTask.taskIdentifier)] = taskConfig;
+    [self setConfig:taskConfig forTask:newTask];
     [mmkv setData:[self serialize:taskToConfigMap] forKey:ID_TO_CONFIG_MAP_KEY];
     idToTaskMap[taskConfig.id] = newTask;
     idToLastDataAt[taskConfig.id] = [NSDate date];
@@ -1036,7 +1059,7 @@ RCT_EXPORT_METHOD(download: (NSDictionary *) options) {
         taskConfig.dataProtection = dataProtection;
         taskConfig.allowsCellularAccess = request.allowsCellularAccess;
 
-        taskToConfigMap[@(task.taskIdentifier)] = taskConfig;
+        [self setConfig:taskConfig forTask:task];
         [mmkv setData:[self serialize: taskToConfigMap] forKey:ID_TO_CONFIG_MAP_KEY];
         // An earlier download with this id is no longer of interest
         [self dropFinishedDownload:identifier];
@@ -1287,7 +1310,7 @@ RCT_EXPORT_METHOD(pauseTask:(NSString *)id resolver:(RCTPromiseResolveBlock)reso
                         taskConfig.state = NSURLSessionTaskStateRunning;
                         taskConfig.errorCode = 0;
                         taskConfig.hasResumeData = NO; // Clear flag after resuming
-                        taskToConfigMap[@(newTask.taskIdentifier)] = taskConfig;
+                        [self setConfig:taskConfig forTask:newTask];
                         [mmkv setData:[self serialize: taskToConfigMap] forKey:ID_TO_CONFIG_MAP_KEY];
                     }
 
@@ -1328,7 +1351,7 @@ RCT_EXPORT_METHOD(pauseTask:(NSString *)id resolver:(RCTPromiseResolveBlock)reso
                         taskConfig.bytesDownloaded = 0;
                         idToPercentMap[identifier] = @0.0;
                         idToLastBytesMap[identifier] = @0;
-                        taskToConfigMap[@(newTask.taskIdentifier)] = taskConfig;
+                        [self setConfig:taskConfig forTask:newTask];
                         [mmkv setData:[self serialize: taskToConfigMap] forKey:ID_TO_CONFIG_MAP_KEY];
                         self->idToTaskMap[identifier] = newTask;
                         [newTask resume];
@@ -1614,7 +1637,7 @@ RCT_EXPORT_METHOD(getExistingDownloadTasks: (RCTPromiseResolveBlock)resolve reje
     taskConfig.state = task.state;
     taskConfig.errorCode = task.error ? task.error.code : 0;
 
-    taskToConfigMap[@(task.taskIdentifier)] = taskConfig;
+    [self setConfig:taskConfig forTask:task];
     idToTaskMap[taskConfig.id] = task;
     idToPercentMap[taskConfig.id] = percent;
     idToLastBytesMap[taskConfig.id] = @(task.countOfBytesReceived);
@@ -2147,7 +2170,7 @@ RCT_EXPORT_METHOD(getExistingDownloadTasks: (RCTPromiseResolveBlock)resolve reje
                 taskConfig.errorCode = 0;
                 taskConfig.bytesDownloaded = 0;
                 taskConfig.bytesTotal = 0;
-                taskToConfigMap[@(newTask.taskIdentifier)] = taskConfig;
+                [self setConfig:taskConfig forTask:newTask];
                 [mmkv setData:[self serialize: taskToConfigMap] forKey:ID_TO_CONFIG_MAP_KEY];
                 idToTaskMap[taskConfig.id] = newTask;
                 idToPercentMap[taskConfig.id] = @0.0;
