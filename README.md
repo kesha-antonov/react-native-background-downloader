@@ -362,12 +362,18 @@ When the OS terminates your app to free memory, background transfers keep runnin
 **Downloads:**
 
 ```javascript
-import { getExistingDownloadTasks } from '@kesha-antonov/react-native-background-downloader'
+import { completeHandler, getExistingDownloadTasks } from '@kesha-antonov/react-native-background-downloader'
 
 const lostTasks = await getExistingDownloadTasks()
 
 for (const task of lostTasks) {
   console.log(`Found download: ${task.id}`)
+
+  // Finished while the app wasn't running: the file is saved, `done` won't be called
+  if (task.state === 'DONE') {
+    completeHandler(task.id)
+    continue
+  }
 
   task.progress(({ bytesDownloaded, bytesTotal }) => {
     console.log(`Downloaded: ${bytesDownloaded / bytesTotal * 100}%`)

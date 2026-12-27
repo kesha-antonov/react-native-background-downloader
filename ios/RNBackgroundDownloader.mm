@@ -14,6 +14,8 @@
 #define ID_TO_UPLOAD_CONFIG_MAP_KEY @"com.kesha_antonov.bguploadidmap"
 // Finished uploads kept until JS has their response, by upload id
 #define FINISHED_UPLOADS_KEY @"com.kesha_antonov.bguploadfinished"
+// Finished downloads kept until JS has them, by download id
+#define FINISHED_DOWNLOADS_KEY @"com.kesha_antonov.bgdownloadfinished"
 #define PROGRESS_INTERVAL_KEY @"progressInterval"
 #define PROGRESS_MIN_BYTES_KEY @"progressMinBytes"
 #define MAX_PARALLEL_DOWNLOADS_KEY @"maxParallelDownloads"
@@ -191,6 +193,9 @@ static void callCompletionHandlerIfDone(void) {
     // Finished uploads kept until JS has their response (persisted): an upload can finish
     // while the app isn't running, and an S3 upload needs its parts' ETags to complete
     NSMutableDictionary<NSString *, RNBGDUploadTaskConfig *> *finishedUploads;
+    // Finished downloads kept until JS has them (persisted): iOS launches the app when a
+    // download finishes, and the event is sent before JS knows about the download
+    NSMutableDictionary<NSString *, NSDictionary *> *finishedDownloads;
 }
 
 RCT_EXPORT_MODULE();
@@ -205,6 +210,29 @@ RCT_EXPORT_MODULE();
 
 - (RNBGDTaskConfig *)configForTask:(NSURLSessionTask *)task {
     return taskToConfigMap[@(task.taskIdentifier)];
+}
+
+// The only way to add a download to taskToConfigMap. After a relaunch the session can give a
+// new task the identifier that a paused download is saved under. That download has no task,
+// so it moves to a negative key, which no task has. Must hold sharedLock
+- (void)setConfig:(RNBGDTaskConfig *)taskConfig forTask:(NSURLSessionTask *)task {
+    NSNumber *key = @(task.taskIdentifier);
+    NSNumber *oldKey = nil;
+    while ((oldKey = [self findTaskKeyById:taskConfig.id]) != nil) {
+        [taskToConfigMap removeObjectForKey:oldKey];
+    }
+
+    RNBGDTaskConfig *paused = taskToConfigMap[key];
+    if (paused.hasResumeData) {
+        NSInteger freeKey = -1;
+        while (taskToConfigMap[@(freeKey)] != nil) {
+            freeKey--;
+        }
+        taskToConfigMap[@(freeKey)] = paused;
+        // Its task, if any, was of an earlier session: pause, resume and stop go by its id
+        [idToTaskMap removeObjectForKey:paused.id];
+    }
+    taskToConfigMap[key] = taskConfig;
 }
 
 - (RNBGDUploadTaskConfig *)uploadConfigForTask:(NSURLSessionTask *)task {
@@ -394,8 +422,12 @@ static const int kMaxEventRetries = 50;  // 50 retries * 100ms = 5 seconds max w
 
         // Restore any downloads whose file move was deferred because the device was locked
         NSData *pendingMovesData = [mmkv getDataForKey:PENDING_MOVES_MAP_KEY];
-        NSMutableDictionary *pendingMovesDecoded = pendingMovesData != nil ? [self deserializePendingMoves:pendingMovesData] : nil;
+        NSMutableDictionary *pendingMovesDecoded = pendingMovesData != nil ? [self deserializeDownloadRecords:pendingMovesData] : nil;
         pendingMoves = pendingMovesDecoded != nil ? pendingMovesDecoded : [[NSMutableDictionary alloc] init];
+
+        NSData *finishedDownloadsData = [mmkv getDataForKey:FINISHED_DOWNLOADS_KEY];
+        NSMutableDictionary *finishedDownloadsDecoded = finishedDownloadsData != nil ? [self deserializeDownloadRecords:finishedDownloadsData] : nil;
+        finishedDownloads = finishedDownloadsDecoded != nil ? finishedDownloadsDecoded : [[NSMutableDictionary alloc] init];
 
 #ifdef RCT_NEW_ARCH_ENABLED
         pendingEmitEvents = [[NSMutableArray alloc] init];
@@ -706,7 +738,7 @@ static const int kMaxEventRetries = 50;  // 50 retries * 100ms = 5 seconds max w
     [taskToConfigMap removeObjectForKey:@(oldTask.taskIdentifier)];
     taskConfig.state = NSURLSessionTaskStateRunning;
     taskConfig.errorCode = 0;
-    taskToConfigMap[@(newTask.taskIdentifier)] = taskConfig;
+    [self setConfig:taskConfig forTask:newTask];
     [mmkv setData:[self serialize:taskToConfigMap] forKey:ID_TO_CONFIG_MAP_KEY];
     idToTaskMap[taskConfig.id] = newTask;
     idToLastDataAt[taskConfig.id] = [NSDate date];
@@ -1027,8 +1059,10 @@ RCT_EXPORT_METHOD(download: (NSDictionary *) options) {
         taskConfig.dataProtection = dataProtection;
         taskConfig.allowsCellularAccess = request.allowsCellularAccess;
 
-        taskToConfigMap[@(task.taskIdentifier)] = taskConfig;
+        [self setConfig:taskConfig forTask:task];
         [mmkv setData:[self serialize: taskToConfigMap] forKey:ID_TO_CONFIG_MAP_KEY];
+        // An earlier download with this id is no longer of interest
+        [self dropFinishedDownload:identifier];
 
         self->idToTaskMap[identifier] = task;
         idToPercentMap[identifier] = @0.0;
@@ -1276,7 +1310,7 @@ RCT_EXPORT_METHOD(pauseTask:(NSString *)id resolver:(RCTPromiseResolveBlock)reso
                         taskConfig.state = NSURLSessionTaskStateRunning;
                         taskConfig.errorCode = 0;
                         taskConfig.hasResumeData = NO; // Clear flag after resuming
-                        taskToConfigMap[@(newTask.taskIdentifier)] = taskConfig;
+                        [self setConfig:taskConfig forTask:newTask];
                         [mmkv setData:[self serialize: taskToConfigMap] forKey:ID_TO_CONFIG_MAP_KEY];
                     }
 
@@ -1317,7 +1351,7 @@ RCT_EXPORT_METHOD(pauseTask:(NSString *)id resolver:(RCTPromiseResolveBlock)reso
                         taskConfig.bytesDownloaded = 0;
                         idToPercentMap[identifier] = @0.0;
                         idToLastBytesMap[identifier] = @0;
-                        taskToConfigMap[@(newTask.taskIdentifier)] = taskConfig;
+                        [self setConfig:taskConfig forTask:newTask];
                         [mmkv setData:[self serialize: taskToConfigMap] forKey:ID_TO_CONFIG_MAP_KEY];
                         self->idToTaskMap[identifier] = newTask;
                         [newTask resume];
@@ -1381,6 +1415,7 @@ RCT_EXPORT_METHOD(resumeTask:(NSString *)id resolver:(RCTPromiseResolveBlock)res
                 [pendingMoves removeObjectForKey:identifier];
                 [self persistPendingMoves];
             }
+            [self dropFinishedDownload:identifier];
         }
         resolve(nil);
     } @catch (NSException *exception) {
@@ -1502,6 +1537,23 @@ RCT_EXPORT_METHOD(completeHandler:(nonnull NSString *)jobId resolver:(RCTPromise
                 // Phase 2: Add paused tasks with resume data (not in active session)
                 [self addPausedTasksToResults:foundTasks processedIds:processedIds];
 
+                // Phase 3: Downloads that finished while JS wasn't listening. JS acknowledges
+                // them (stopTask), which drops them
+                for (NSDictionary *download in self->finishedDownloads.allValues) {
+                    if ([processedIds containsObject:download[@"id"]]) {
+                        continue;
+                    }
+                    [foundTasks addObject:@{
+                        @"id": download[@"id"],
+                        @"metadata": download[@"metadata"],
+                        @"state": @(NSURLSessionTaskStateCompleted),
+                        @"bytesDownloaded": download[@"bytes"],
+                        @"bytesTotal": download[@"bytes"],
+                        @"errorCode": [NSNull null]
+                    }];
+                    [processedIds addObject:download[@"id"]];
+                }
+
                 NSString *resultMsg = [NSString stringWithFormat:@"getExistingDownloadTasks: returning %lu tasks", (unsigned long)foundTasks.count];
                 [self sendDebugLog:resultMsg taskId:nil];
                 resolve(foundTasks);
@@ -1585,7 +1637,7 @@ RCT_EXPORT_METHOD(getExistingDownloadTasks: (RCTPromiseResolveBlock)resolve reje
     taskConfig.state = task.state;
     taskConfig.errorCode = task.error ? task.error.code : 0;
 
-    taskToConfigMap[@(task.taskIdentifier)] = taskConfig;
+    [self setConfig:taskConfig forTask:task];
     idToTaskMap[taskConfig.id] = task;
     idToPercentMap[taskConfig.id] = percent;
     idToLastBytesMap[taskConfig.id] = @(task.countOfBytesReceived);
@@ -1848,12 +1900,37 @@ RCT_EXPORT_METHOD(getExistingDownloadTasks: (RCTPromiseResolveBlock)resolve reje
 
         if (error) {
             [self sendDebugLog:[NSString stringWithFormat:@"didFinishDownloadingToURL: error - %@", error.localizedDescription] taskId:taskConfig.id];
+        } else {
+            [self keepFinishedDownload:taskConfig.id metadata:taskConfig.metadata bytes:@(downloadTask.countOfBytesReceived)];
         }
 
         [self sendDownloadCompletionEvent:taskConfig task:downloadTask error:error];
 
         [self removeTaskFromMap:downloadTask];
     }
+}
+
+// Kept until JS has it: the download may have finished while the app wasn't running.
+// Must hold sharedLock
+- (void)keepFinishedDownload:(NSString *)identifier metadata:(NSString *)metadata bytes:(NSNumber *)bytes {
+    finishedDownloads[identifier] = @{
+        @"id": identifier,
+        @"metadata": metadata ?: @"{}",
+        @"bytes": bytes ?: @0
+    };
+    [self persistFinishedDownloads];
+}
+
+// Must hold sharedLock
+- (void)dropFinishedDownload:(NSString *)identifier {
+    if (identifier != nil && finishedDownloads[identifier] != nil) {
+        [finishedDownloads removeObjectForKey:identifier];
+        [self persistFinishedDownloads];
+    }
+}
+
+- (void)persistFinishedDownloads {
+    [self persistDownloadRecords:finishedDownloads forKey:FINISHED_DOWNLOADS_KEY];
 }
 
 - (void)sendDownloadCompletionEvent:(RNBGDTaskConfig *)taskConfig task:(NSURLSessionDownloadTask *)task error:(NSError *)error {
@@ -2093,7 +2170,7 @@ RCT_EXPORT_METHOD(getExistingDownloadTasks: (RCTPromiseResolveBlock)resolve reje
                 taskConfig.errorCode = 0;
                 taskConfig.bytesDownloaded = 0;
                 taskConfig.bytesTotal = 0;
-                taskToConfigMap[@(newTask.taskIdentifier)] = taskConfig;
+                [self setConfig:taskConfig forTask:newTask];
                 [mmkv setData:[self serialize: taskToConfigMap] forKey:ID_TO_CONFIG_MAP_KEY];
                 idToTaskMap[taskConfig.id] = newTask;
                 idToPercentMap[taskConfig.id] = @0.0;
@@ -3379,6 +3456,7 @@ RCT_EXPORT_METHOD(getExistingUploadTasks:(RCTPromiseResolveBlock)resolve rejecte
         @"id": taskConfig.id,
         @"staging": stagingURL.path,
         @"destination": destinationURL.path,
+        @"metadata": taskConfig.metadata ?: @"{}",
         @"dataProtection": taskConfig.dataProtection ?: @"",
         @"bytesDownloaded": @(bytesDownloaded),
         @"bytesTotal": @(bytesTotal)
@@ -3439,6 +3517,7 @@ RCT_EXPORT_METHOD(getExistingUploadTasks:(RCTPromiseResolveBlock)resolve rejecte
                 changed = YES;
 
                 DLog(taskId, @"[RNBackgroundDownloader] - [processPendingMoves] completed deferred move");
+                [self keepFinishedDownload:taskId metadata:info[@"metadata"] bytes:info[@"bytesDownloaded"]];
                 NSDictionary *body = @{
                     @"id": taskId,
                     @"location": destinationPath,
@@ -3458,21 +3537,26 @@ RCT_EXPORT_METHOD(getExistingUploadTasks:(RCTPromiseResolveBlock)resolve rejecte
 }
 
 - (void)persistPendingMoves {
-    NSError *error = nil;
-    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:pendingMoves requiringSecureCoding:YES error:&error];
-    if (error) {
-        DLog(nil, @"[RNBackgroundDownloader] - [persistPendingMoves] serialization error: %@", error);
-        return;
-    }
-    [mmkv setData:data forKey:PENDING_MOVES_MAP_KEY];
+    [self persistDownloadRecords:pendingMoves forKey:PENDING_MOVES_MAP_KEY];
 }
 
-- (NSMutableDictionary *)deserializePendingMoves:(NSData *)data {
+// Pending moves and finished downloads: plain dictionaries by download id
+- (void)persistDownloadRecords:(NSDictionary<NSString *, NSDictionary *> *)records forKey:(NSString *)key {
+    NSError *error = nil;
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:records requiringSecureCoding:YES error:&error];
+    if (error) {
+        DLog(nil, @"[RNBackgroundDownloader] - [persistDownloadRecords] serialization error: %@", error);
+        return;
+    }
+    [mmkv setData:data forKey:key];
+}
+
+- (NSMutableDictionary *)deserializeDownloadRecords:(NSData *)data {
     NSError *error = nil;
     NSSet *classes = [NSSet setWithObjects:[NSMutableDictionary class], [NSDictionary class], [NSString class], [NSNumber class], nil];
     NSDictionary *decoded = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:data error:&error];
     if (error || decoded == nil) {
-        DLog(nil, @"[RNBackgroundDownloader] - [deserializePendingMoves] error: %@", error);
+        DLog(nil, @"[RNBackgroundDownloader] - [deserializeDownloadRecords] error: %@", error);
         return nil;
     }
     return [decoded mutableCopy];

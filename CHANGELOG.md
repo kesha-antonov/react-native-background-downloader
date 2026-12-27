@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- iOS: a download that finished while the app wasn't running was saved, but the app never heard about it: no `done` event, and `getExistingDownloadTasks()` didn't return it. It now comes back once as a `DONE` task with its metadata, as on Android
+- iOS: a paused download could disappear when another download was started or resumed after an app restart
+
 ## v5.3.0
 
 ### Bug Fixes
