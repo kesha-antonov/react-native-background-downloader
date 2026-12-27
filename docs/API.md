@@ -87,7 +87,19 @@ Recommended to run at the init stage of the app.
 
 ### Returns
 
-`Promise<DownloadTask[]>` - A promise that resolves to an array of tasks that were running in the background so you can re-attach callbacks to them.
+`Promise<DownloadTask[]>` - A promise that resolves to an array of tasks that were running in the background so you can re-attach callbacks to them. It also returns, once, downloads that finished while the app wasn't running: they have `state: 'DONE'`. Their `done` handler isn't called, so check the state:
+
+```javascript
+for (const task of await getExistingDownloadTasks()) {
+  if (task.state === 'DONE') {
+    // The file is at the destination you gave it
+    onDownloaded(task.id, task.metadata)
+    completeHandler(task.id)
+    continue
+  }
+  task.progress(onProgress).done(onDone).error(onError)
+}
+```
 
 ---
 

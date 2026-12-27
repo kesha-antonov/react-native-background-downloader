@@ -167,6 +167,30 @@ function handleUploadComplete (data: UploadCompleteEvent) {
   uploadTasksMap.delete(id)
 }
 
+function handleDownloadComplete (data: DownloadCompleteEvent) {
+  const { id, ...rest } = data
+  log('downloadComplete', id, rest)
+  const task = tasksMap.get(id)
+  if (!task) {
+    // Nobody received it: iOS launches the app when a download finishes, before the
+    // app has called getExistingDownloadTasks. Native keeps the download, so that
+    // call still returns it as DONE.
+    log('downloadComplete: task not found in tasksMap', id)
+    return
+  }
+  // Sent before the done handler runs, so it can't race a download it starts with the same id
+  acknowledgeFinishedDownload(id)
+  task.onDone(rest)
+  tasksMap.delete(id)
+}
+
+// iOS keeps a finished download until JS has it; this lets native drop it. Android
+// hands one over once and needs no answer.
+function acknowledgeFinishedDownload (id: string) {
+  if (Platform.OS === 'ios')
+    ensureNativeModuleInitialized().stopTask(id)?.catch(() => {})
+}
+
 interface UploadFailedEvent {
   id: string
   error: string
@@ -225,16 +249,7 @@ function initializeEventListeners () {
       }
     }))
 
-    eventSubscriptions.push(turboModule.onDownloadComplete((data: DownloadCompleteEvent) => {
-      const { id, ...rest } = data
-      log('downloadComplete', id, rest)
-      const task = tasksMap.get(id)
-      if (!task)
-        log('downloadComplete: task not found in tasksMap', id)
-      else
-        task.onDone(rest)
-      tasksMap.delete(id)
-    }))
+    eventSubscriptions.push(turboModule.onDownloadComplete(handleDownloadComplete))
 
     eventSubscriptions.push(turboModule.onDownloadFailed((data: DownloadFailedEvent) => {
       const { id, ...rest } = data
@@ -316,18 +331,7 @@ function initializeEventListeners () {
       })
     )
 
-    eventSubscriptions.push(
-      eventEmitter.addListener('downloadComplete', (data: DownloadCompleteEvent) => {
-        const { id, ...rest } = data
-        log('downloadComplete', id, rest)
-        const task = tasksMap.get(id)
-        if (!task)
-          log('downloadComplete: task not found in tasksMap', id)
-        else
-          task.onDone(rest)
-        tasksMap.delete(id)
-      })
-    )
+    eventSubscriptions.push(eventEmitter.addListener('downloadComplete', handleDownloadComplete))
 
     eventSubscriptions.push(
       eventEmitter.addListener('downloadFailed', (data: DownloadFailedEvent) => {
@@ -546,11 +550,13 @@ export const getExistingDownloadTasks = async (): Promise<DownloadTask[]> => {
         break
       }
       case nativeModule.TaskCompleted: {
-        if (taskInfo.bytesDownloaded === taskInfo.bytesTotal)
+        if (taskInfo.bytesDownloaded === taskInfo.bytesTotal) {
           task.state = 'DONE'
-        else
+          acknowledgeFinishedDownload(task.id)
+        } else {
           // IOS completed the download but it was not done.
           return undefined
+        }
       }
     }
 

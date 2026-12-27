@@ -27,6 +27,8 @@
 - (NSString *)partTempPathForUploadId:(NSString *)identifier index:(NSUInteger)index;
 - (BOOL)copyRangeOfFile:(NSString *)source offset:(long long)offset length:(long long)length toPath:(NSString *)path;
 - (void)migrateLegacyKeys;
+- (void)processPendingMoves;
+- (BOOL)stageAndDeferMoveForConfig:(RNBGDTaskConfig *)taskConfig location:(NSURL *)location destination:(NSURL *)destinationURL bytesDownloaded:(int64_t)bytesDownloaded bytesTotal:(int64_t)bytesTotal;
 #ifndef RCT_NEW_ARCH_ENABLED
 - (void)download:(NSDictionary *)options;
 #endif
@@ -1029,6 +1031,99 @@ static NSString *const kUnreachableURL = @"http://127.0.0.1:9/file.zip";
     XCTAssertFalse([[NSFileManager defaultManager] fileExistsAtPath:part]);
 
     [[NSFileManager defaultManager] removeItemAtPath:source error:nil];
+}
+
+#pragma mark - Downloads that finish while JS isn't listening
+
+- (NSDictionary *)existingDownloadWithId:(NSString *)identifier in:(RNBackgroundDownloader *)module
+{
+    __block NSDictionary *found = nil;
+    XCTestExpectation *listed = [self expectationWithDescription:@"listed"];
+    [module getExistingDownloadTasks:^(id result) {
+        for (NSDictionary *download in result) {
+            if ([download[@"id"] isEqualToString:identifier]) found = download;
+        }
+        [listed fulfill];
+    } reject:^(NSString *code, NSString *message, NSError *error) {
+        [listed fulfill];
+    }];
+    [self waitForExpectations:@[listed] timeout:10];
+    return found;
+}
+
+// A download that has just got its last byte, as the session reports it
+- (void)finishDownloadWithId:(NSString *)identifier key:(NSUInteger)key expected:(int64_t)expected
+{
+    [self addConfigWithId:identifier key:key].destination = [self documentsPath:identifier];
+    NSURL *location = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[identifier stringByAppendingString:@".tmp"]]];
+    [[NSData dataWithBytes:"12345" length:5] writeToURL:location atomically:YES];
+    RNBGDFakeTask *task = [self fakeTaskWithKey:key];
+    task.fakeReceived = 5;
+    task.fakeExpected = expected;
+    [self.module URLSession:self.session downloadTask:task didFinishDownloadingToURL:location];
+    NSString *saved = [self documentsPath:identifier];
+    [self addTeardownBlock:^{ [[NSFileManager defaultManager] removeItemAtPath:saved error:nil]; }];
+}
+
+- (void)testAFinishedDownloadIsListedUntilJSHasIt
+{
+    XCTSkipIf([self backgroundSessionTestsSkipped], @"nsurlsessiond doesn't serve this test process on CI");
+    NSString *identifier = [self uniqueId:@"finished"];
+    // The server sent no length
+    [self finishDownloadWithId:identifier key:900201 expected:NSURLSessionTransferSizeUnknown];
+
+    NSDictionary *listed = [self existingDownloadWithId:identifier in:self.module];
+    XCTAssertEqualObjects(listed[@"state"], @(NSURLSessionTaskStateCompleted));
+    XCTAssertEqualObjects(listed[@"bytesDownloaded"], @5);
+    // JS takes a completed task for done only when these are equal
+    XCTAssertEqualObjects(listed[@"bytesTotal"], @5);
+    XCTAssertEqualObjects(listed[@"metadata"], @"{}");
+
+    // JS acknowledges it with stopTask, which leaves the file alone
+    [self.module stopTaskInternal:identifier resolve:^(id result) {} reject:^(NSString *code, NSString *message, NSError *error) {}];
+
+    XCTAssertNil([self existingDownloadWithId:identifier in:self.module]);
+    XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:[self documentsPath:identifier]]);
+}
+
+- (void)testAFinishedDownloadIsStillListedAfterTheAppIsKilledAgain
+{
+    XCTSkipIf([self backgroundSessionTestsSkipped], @"nsurlsessiond doesn't serve this test process on CI");
+    NSString *identifier = [self uniqueId:@"finished-relaunch"];
+    [self finishDownloadWithId:identifier key:900202 expected:5];
+    id sessionDelegate = [NSClassFromString(@"RNBGDSessionDelegate") valueForKey:@"shared"];
+
+    // A new module has only what was saved
+    RNBGDRecordingDownloader *relaunched = [RNBGDRecordingDownloader new];
+    relaunched.failures = [NSMutableArray new];
+
+    XCTAssertEqualObjects([self existingDownloadWithId:identifier in:relaunched][@"state"], @(NSURLSessionTaskStateCompleted));
+
+    [sessionDelegate setValue:self.module forKey:@"target"];
+}
+
+- (void)testADownloadSavedAfterUnlockIsListedWithItsMetadata
+{
+    XCTSkipIf([self backgroundSessionTestsSkipped], @"nsurlsessiond doesn't serve this test process on CI");
+    NSString *identifier = [self uniqueId:@"finished-locked"];
+    RNBGDTaskConfig *config = [self addConfigWithId:identifier key:900203];
+    config.destination = [self documentsPath:identifier];
+    config.metadata = @"{\"title\":\"Episode 1\"}";
+    NSURL *location = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:identifier]];
+    [[NSData dataWithBytes:"12345" length:5] writeToURL:location atomically:YES];
+    @synchronized ([self lock]) {
+        XCTAssertTrue([self.module stageAndDeferMoveForConfig:config location:location destination:[NSURL fileURLWithPath:config.destination] bytesDownloaded:5 bytesTotal:5]);
+        [self.taskToConfigMap removeObjectForKey:@900203];
+    }
+    NSString *saved = config.destination;
+    [self addTeardownBlock:^{ [[NSFileManager defaultManager] removeItemAtPath:saved error:nil]; }];
+
+    [self.module processPendingMoves];
+    [self waitFor:^BOOL { return [[NSFileManager defaultManager] fileExistsAtPath:saved]; } description:@"file moved"];
+
+    NSDictionary *listed = [self existingDownloadWithId:identifier in:self.module];
+    XCTAssertEqualObjects(listed[@"state"], @(NSURLSessionTaskStateCompleted));
+    XCTAssertEqualObjects(listed[@"metadata"], @"{\"title\":\"Episode 1\"}");
 }
 
 @end
