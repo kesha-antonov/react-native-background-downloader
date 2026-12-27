@@ -9,10 +9,10 @@ const podspec = fs.readFileSync(
 
 describe('podspec React Native dependencies', () => {
   test('merges React Native build settings after the New Architecture settings', () => {
-    const helper = /^  install_modules_dependencies\(s\)$/m.exec(podspec)
+    const helper = /^ {2}install_modules_dependencies\(s\)$/m.exec(podspec)
     expect(helper).not.toBeNull()
-    expect(podspec).toMatch(/^    s\.compiler_flags\s*=/m)
-    expect(podspec).toMatch(/^    s\.pod_target_xcconfig\s*=/m)
+    expect(podspec).toMatch(/^ {4}s\.compiler_flags\s*=/m)
+    expect(podspec).toMatch(/^ {4}s\.pod_target_xcconfig\s*=/m)
     expect(helper.index).toBeGreaterThan(podspec.lastIndexOf('s.compiler_flags'))
     expect(helper.index).toBeGreaterThan(podspec.lastIndexOf('s.pod_target_xcconfig'))
   })
