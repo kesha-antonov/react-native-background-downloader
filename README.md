@@ -20,12 +20,13 @@
 <h1 align="center">React Native Background Downloader</h1>
 
 <p align="center">
-  Download and upload large files on iOS & Android — even when your app is in the background or terminated by the OS.
+  Download files in React Native and Expo, and upload them, on iOS and Android - even when your app is in the background or terminated by the OS.
 </p>
 
 <p align="center">
   <strong><a href="https://kesha-antonov.com/react-native-background-downloader">📖 Documentation</a></strong> &nbsp;·&nbsp;
   <a href="https://kesha-antonov.com/react-native-background-downloader/installation">Installation</a> &nbsp;·&nbsp;
+  <a href="https://kesha-antonov.com/react-native-background-downloader/download-files">Download a file: the ways compared</a> &nbsp;·&nbsp;
   <a href="https://kesha-antonov.com/react-native-background-downloader/api">API reference</a> &nbsp;·&nbsp;
   <a href="https://kesha-antonov.com/react-native-background-downloader/troubleshooting">Troubleshooting</a>
 </p>
@@ -84,13 +85,14 @@ How this library compares to other file transfer options in the React Native eco
 
 | Capability | **This library** | `expo-file-system` | `react-native-blob-util` | `react-native-fs` |
 |---|:--:|:--:|:--:|:--:|
-| Background downloads on iOS | ✅ | ✅ <sup>1</sup> | ❌ | ✅ <sup>4</sup> |
-| Background downloads on Android | ✅ | ❌ <sup>2</sup> | ⚠️ <sup>3</sup> | ❌ |
+| Background downloads on iOS | ✅ | ✅ <sup>1</sup> | ✅ <sup>3</sup> | ✅ <sup>4</sup> |
+| Background downloads on Android | ✅ | ❌ <sup>2</sup> | ✅ <sup>3</sup> | ❌ |
 | Background uploads | ✅ iOS + Android | ⚠️ iOS only | ❌ | ❌ |
-| **Reconnect to transfers after app restart** | ✅ | ❌ <sup>2</sup> | ❌ | ❌ |
-| Pause / resume | ✅ iOS + Android | ⚠️ iOS only | ❌ | ⚠️ iOS only <sup>5</sup> |
+| **Reconnect to downloads after app restart** | ✅ | ❌ <sup>2</sup> | ✅ <sup>3</sup> | ❌ |
+| **Reconnect to uploads after app restart** | ✅ | ❌ <sup>2</sup> | ❌ | ❌ |
+| Pause / resume | ✅ iOS + Android | ✅ while the app runs | ⚠️ not for background downloads | ⚠️ iOS only <sup>5</sup> |
 | Progress events | ✅ | ✅ | ✅ | ✅ |
-| Expo config plugin | ✅ | built in | ❌ | ❌ |
+| Expo config plugin | ✅ | built in | ✅ | ❌ |
 | New Architecture (TurboModules) | ✅ | ✅ | ✅ | ⚠️ via community fork |
 | General filesystem API | ❌ | ✅ | ✅ | ✅ |
 
@@ -98,13 +100,15 @@ How this library compares to other file transfer options in the React Native eco
 
 <sup>2</sup> From the Expo docs: *"Android accepts this option for API consistency and ignores it"*, and *"the JavaScript `DownloadTask` instance is not restored if the app is terminated or relaunched, so its promise, progress callbacks, and cancellation state are only available while the original JS runtime is still alive."*
 
-<sup>3</sup> Via `useDownloadManager: true`, which is `GET`-only and can only write to external storage.
+<sup>3</sup> Since 1.x, via `config({ path, background: { id } })`, found again with `background.list()` and `background.attach(id)`. `GET` only, and `pause()` rejects for such a download.
 
 <sup>4</sup> Via the `background: true` option (iOS only).
 
 <sup>5</sup> Via the `resumable` callback (iOS only).
 
-**The key difference is the highlighted row.** Several libraries can hand a transfer to the OS. This is the one that can find those transfers again after your app has been killed and relaunched - [`getExistingDownloadTasks()`](#re-attaching-to-background-tasks) returns live task objects you can re-bind your UI to, on both platforms.
+Checked on 28.12.2026 against `expo-file-system` 58.0.18, `react-native-blob-util` 1.2.0 and `react-native-fs` 2.20.0.
+
+**The key difference is the highlighted rows.** Several libraries can hand a transfer to the OS. Finding it again after your app has been killed and relaunched is rarer: [`getExistingDownloadTasks()`](#re-attaching-to-background-tasks) returns live task objects you can re-bind your UI to, on both platforms, and they can still be paused and resumed. `react-native-blob-util` can find its downloads again too, without pause. For uploads this is the only one of the four that does it.
 
 **When you probably don't need this library:** if your files are small, or a failed transfer can simply be restarted from zero next time the user opens the app, `expo-file-system` is simpler and already in your project. Reach for this one when a transfer is long enough that losing it costs the user real time.
 
@@ -556,7 +560,7 @@ import { createDownloadTask, directories } from '@kesha-antonov/react-native-bac
 
 const task = createDownloadTask({
   id: 'file123',
-  url: 'https://link-to-very.large/file.zip'
+  url: 'https://link-to-very.large/file.zip',
   destination: `${directories.documents}/file.zip`,
   headers: {
     Authorization: 'Bearer 2we$@$@Ddd223'

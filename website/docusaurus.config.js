@@ -2,11 +2,12 @@
 import { themes as prismThemes } from 'prism-react-renderer'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import seo from './plugins/seo.js'
 
 const REPO = 'https://github.com/kesha-antonov/react-native-background-downloader'
 const NPM = 'https://www.npmjs.com/package/@kesha-antonov/react-native-background-downloader'
 const SITE = 'https://kesha-antonov.com/react-native-background-downloader'
-const TAGLINE = 'Download and upload large files on iOS and Android, even when your app is in the background or terminated'
+const TAGLINE = 'Download and upload files in React Native and Expo, even when your app is in the background or terminated'
 
 // Describes the library to search engines on every page.
 const structuredData = {
@@ -65,7 +66,7 @@ const config = {
   organizationName: 'kesha-antonov',
   projectName: 'react-native-background-downloader',
   trailingSlash: false,
-  plugins: ['./plugins/slashless-root.js'],
+  plugins: ['./plugins/slashless-root.js', './plugins/seo.js'],
 
   onBrokenLinks: 'throw',
 
@@ -73,6 +74,7 @@ const config = {
     // Keep .md files as CommonMark. The docs are generated from README.md and
     // friends, which contain raw HTML that MDX would reject.
     format: 'detect',
+    parseFrontMatter: seo.parseFrontMatter,
     hooks: { onBrokenMarkdownLinks: 'throw' },
   },
 
@@ -104,7 +106,7 @@ const config = {
         {
           name: 'keywords',
           content:
-            'react native background download, expo background download, react native background upload, react native download large file, nsurlsession, android downloadmanager, turbomodule',
+            'react native background download, react native download file, expo background download, react native background upload, react native download large file, nsurlsession, android downloadmanager, turbomodule',
         },
       ],
       colorMode: { respectPrefersColorScheme: true },
@@ -125,6 +127,7 @@ const config = {
             items: [
               { label: 'Installation', to: '/installation' },
               { label: 'Usage', to: '/usage' },
+              { label: 'Download a file', to: '/download-files' },
               { label: 'API reference', to: '/api' },
               { label: 'Troubleshooting', to: '/troubleshooting' },
             ],

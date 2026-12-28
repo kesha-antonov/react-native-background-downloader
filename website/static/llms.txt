@@ -1,6 +1,6 @@
 # React Native Background Downloader
 
-> Download and upload large files in React Native and Expo apps on iOS and Android, continuing while the app is in the background or terminated by the OS.
+> Download and upload files in React Native and Expo apps on iOS and Android, continuing while the app is in the background or terminated by the OS.
 
 `@kesha-antonov/react-native-background-downloader` runs transfers in NSURLSession background sessions on iOS and DownloadManager on Android. It supports pause and resume, re-attaching to transfers still running after an app restart, progress events, custom headers, an Expo config plugin and the New Architecture (TurboModules).
 
@@ -12,10 +12,12 @@ npx expo install @kesha-antonov/react-native-background-downloader
 
 ## Docs
 
+- [The whole documentation in one file](https://kesha-antonov.com/react-native-background-downloader/llms-full.txt)
 - [Introduction](https://kesha-antonov.com/react-native-background-downloader): what the library does and its features
 - [Installation](https://kesha-antonov.com/react-native-background-downloader/installation): Expo config plugin, bare iOS and Android setup, MMKV version
 - [Usage](https://kesha-antonov.com/react-native-background-downloader/usage): start a download, track progress, re-attach after a restart
-- [API reference](https://kesha-antonov.com/react-native-background-downloader/api): download, upload, checkForExistingDownloads, task events, types
+- [Download a file in React Native and Expo](https://kesha-antonov.com/react-native-background-downloader/download-files): fetch, expo-file-system or a background download, and when each is enough
+- [API reference](https://kesha-antonov.com/react-native-background-downloader/api): createDownloadTask, createUploadTask, getExistingDownloadTasks, task events, types
 - [Advanced configuration](https://kesha-antonov.com/react-native-background-downloader/configuration): parallel downloads, cellular, notifications, headers
 - [Platform notes](https://kesha-antonov.com/react-native-background-downloader/platform-notes): NSURLSession, DownloadManager, Android 14 notifications, ProGuard
 - [Migration guide](https://kesha-antonov.com/react-native-background-downloader/migration): breaking changes between major versions

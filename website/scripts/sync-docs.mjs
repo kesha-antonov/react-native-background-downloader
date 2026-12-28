@@ -13,6 +13,7 @@ const ROOT = join(HERE, '..', '..')
 const OUT = join(HERE, '..', 'docs')
 
 const REPO = 'https://github.com/kesha-antonov/react-native-background-downloader'
+const SITE = 'https://kesha-antonov.com/react-native-background-downloader'
 
 /**
  * Canonical key for a heading or a link anchor.
@@ -37,11 +38,11 @@ const PAGES = [
     id: 'intro',
     slug: '/',
     title: 'React Native Background Downloader',
-    searchTitle: 'React Native background download and upload of large files',
+    searchTitle: 'React Native Background Download and Upload of Files',
     sidebarLabel: 'Introduction',
     description:
       'Download and upload large files in React Native and Expo apps on iOS and Android, continuing while the app is backgrounded or terminated by the OS.',
-    keywords: ['react native background download', 'expo background download', 'react native download large file'],
+    keywords: ['react native background download', 'react native download file', 'expo background download', 'react native download large file'],
     sections: ['✨ Features', '💡 Why?', '💡 Use Cases'],
   },
   {
@@ -57,6 +58,7 @@ const PAGES = [
   {
     id: 'installation',
     title: 'Installation',
+    searchTitle: 'Install React Native Background Downloader: Expo and Bare',
     sidebarLabel: 'Installation',
     description:
       'Install the library in an Expo project with the config plugin, or in a bare React Native project on iOS and Android, including MMKV version selection.',
@@ -74,8 +76,19 @@ const PAGES = [
     sections: ['🚀 Usage'],
   },
   {
+    id: 'download-files',
+    title: 'Download a file in React Native and Expo',
+    searchTitle: 'React Native Download File: fetch, Expo or in Background',
+    sidebarLabel: 'Guide: download a file',
+    description:
+      'Download a file in React Native: fetch, expo-file-system with progress and pause, or a background download that survives a restart. When each is enough.',
+    keywords: ['react native download file', 'expo download file', 'expo file system download'],
+    file: 'docs/guides/download-files.md',
+  },
+  {
     id: 'configuration',
     title: 'Advanced configuration',
+    searchTitle: 'Background Download Options: Wi-Fi, Headers, Notifications',
     sidebarLabel: 'Configuration',
     description:
       'Configure parallel downloads, cellular and Wi-Fi restrictions, notifications, headers, progress intervals and other advanced options.',
@@ -87,7 +100,7 @@ const PAGES = [
     title: 'API reference',
     sidebarLabel: 'API reference',
     description:
-      'Full API reference: download, upload, checkForExistingDownloads, task events, configuration options and TypeScript types.',
+      'API reference: createDownloadTask, createUploadTask, getExistingDownloadTasks, setConfig, the events and methods of a task, and the TypeScript types.',
     keywords: ['react native background downloader api'],
     file: 'docs/API.md',
   },
@@ -105,13 +118,14 @@ const PAGES = [
     id: 'example-app',
     title: 'Example app',
     sidebarLabel: 'Example app',
-    description: 'Run the bundled Expo example app to see background downloads and uploads working end to end.',
+    description: 'Run the Expo example app of React Native Background Downloader on a simulator or a phone to see background downloads and uploads work from start to end.',
     keywords: ['react native background downloader example'],
     sections: ['🧪 Example App'],
   },
   {
     id: 'troubleshooting',
     title: 'Troubleshooting',
+    searchTitle: 'React Native Background Download Not Working: Fixes',
     sidebarLabel: 'Troubleshooting',
     description:
       'Fixes for the most common problems: downloads not resuming, empty task lists after a restart, build failures and missing native setup steps.',
@@ -122,7 +136,7 @@ const PAGES = [
     id: 'migration',
     title: 'Migration guide',
     sidebarLabel: 'Migration guide',
-    description: 'Upgrade between major versions, with the breaking changes and the code changes each one requires.',
+    description: 'Upgrade React Native Background Downloader between major versions: the breaking changes of each one and the code to change in your app.',
     keywords: ['react native background downloader migration', 'upgrade v3 to v4'],
     file: 'MIGRATION.md',
   },
@@ -130,7 +144,7 @@ const PAGES = [
     id: 'contributing',
     title: 'Contributing',
     sidebarLabel: 'Contributing',
-    description: 'Set up the repository for local development, run the tests, and open a pull request.',
+    description: 'Contribute to React Native Background Downloader: set up the repository for local development, run the tests and open a pull request.',
     keywords: ['contribute react native background downloader'],
     sections: ['🤝 Contributing', '👥 Authors', '📄 License'],
   },
@@ -288,7 +302,10 @@ function rewriteLinks (markdown, pageId) {
     [/\]\(\.?\.?\/?MIGRATION\.md(#[^)]*)?\)/g, 'migration'],
   ]
 
-  let out = markdown
+  // Whole addresses of this site, which README.md and the guides use so they
+  // also work on GitHub and npm. As links between pages the build checks them.
+  let out = markdown.replaceAll(new RegExp(`\\]\\(${SITE}(?:/([\\w-]+))?(#[^)]*)?\\)`, 'g'), (_match, id = 'intro', hash) =>
+    `](./${id}.md${hash ? `#${key(hash.slice(1))}` : ''})`)
 
   for (const [pattern, target] of fileRoutes)
     out = out.replace(pattern, (_match, hash) => {

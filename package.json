@@ -1,7 +1,7 @@
 {
   "name": "@kesha-antonov/react-native-background-downloader",
   "version": "5.3.1",
-  "description": "Background file downloads and uploads for React Native and Expo. Large files keep transferring on iOS and Android while your app is in the background or terminated. Pause/resume, progress events, TurboModules, TypeScript.",
+  "description": "Download files in React Native and Expo, and upload them, in the background. Large files keep transferring on iOS and Android while your app is in the background or terminated. Pause/resume, progress events, TurboModules, TypeScript.",
   "keywords": [
     "react-native",
     "expo",
@@ -14,6 +14,8 @@
     "upload",
     "uploader",
     "file-download",
+    "react-native-download-file",
+    "expo-download",
     "file-upload",
     "file-transfer",
     "large-files",
@@ -84,6 +86,7 @@
     "bump": "npm version patch",
     "lint": "eslint .",
     "typecheck": "tsc src/*.ts types/*.d.ts --noEmit --strict --skipLibCheck --module node16 --moduleResolution node16",
+    "typecheck:docs": "node scripts/check-doc-samples.mjs",
     "build": "rm -rf lib && tsc -p tsconfig.build.json",
     "prepare": "npm run build && npm run build-plugin",
     "prepublishOnly": "npm run build-plugin && npm run build && npm run typecheck && jest && npm run lint",
