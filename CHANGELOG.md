@@ -1,5 +1,15 @@
 # Changelog
 
+## v5.3.2
+
+No changes to the library code. This release updates the README shown on npm.
+
+### Documentation
+
+- The README shows how to become a sponsor
+- The total downloads badge shows live numbers
+- `npm fund` links to the sponsors page
+
 ## v5.3.1
 
 ### Bug Fixes
