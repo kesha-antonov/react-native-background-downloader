@@ -1,6 +1,6 @@
 {
   "name": "@kesha-antonov/react-native-background-downloader",
-  "version": "5.3.2",
+  "version": "5.3.3",
   "description": "Download files in React Native and Expo, and upload them, in the background. Large files keep transferring on iOS and Android while your app is in the background or terminated. Pause/resume, progress events, TurboModules, TypeScript.",
   "keywords": [
     "react-native",
