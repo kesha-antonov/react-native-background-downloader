@@ -41,6 +41,7 @@
   },
   "homepage": "https://kesha-antonov.com/react-native-background-downloader",
   "license": "Apache-2.0",
+  "funding": "https://github.com/sponsors/kesha-antonov",
   "author": {
     "name": "Kesha Antonov, Eko labs",
     "email": "keshagoodvibes@gmail.com",
