@@ -131,7 +131,7 @@ Checked on 28.12.2026 against `expo-file-system` 58.0.18, `react-native-blob-uti
   - [Downloading a file](#downloading-a-file)
   - [Re-Attaching to background tasks](#re-attaching-to-background-tasks)
 - [⚙️ Advanced Configuration](#️-advanced-configuration)
-    - [Max Parallel Downloads (iOS only)](#max-parallel-downloads-ios-only)
+    - [Max Parallel Downloads](#max-parallel-downloads)
     - [Cellular/WiFi Restrictions](#cellularwifi-restrictions)
 - [📚 API](#-api)
   - [Quick Reference](#quick-reference)
