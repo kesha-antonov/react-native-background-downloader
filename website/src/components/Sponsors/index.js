@@ -28,7 +28,7 @@ export default function Sponsors () {
         <ul className={styles.list}>
           {SPONSORS.map(({ name, about, href, logo }) => (
             <li key={name}>
-              <a className={styles.sponsor} href={href} target='_blank' rel='sponsored noopener'>
+              <a className={styles.sponsor} href={href} target='_blank' rel='sponsored noopener noreferrer'>
                 <img src={logo} alt='' width={48} height={48} loading='lazy' />
                 <span><strong>{name}</strong><br />{about}</span>
               </a>
