@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- iOS: the app could crash with `EXC_BAD_ACCESS` in `safeEmitEvent` when JS was reloaded during a download or upload on the New Architecture with React Native 0.87 and older. Transfers still continue through a reload
+
 ## v5.3.2
 
 No changes to the library code. This release updates the README shown on npm.

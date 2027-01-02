@@ -170,6 +170,8 @@ static void callCompletionHandlerIfDone(void) {
     // This prevents crashes (std::bad_function_call / SIGABRT) when NSURLSession delegate
     // callbacks fire before JS has registered event listeners.
     NSMutableArray<NSDictionary *> *pendingEmitEvents;
+    // React Native destroyed the C++ module that events go through (see -invalidate)
+    BOOL isInvalidated;
 #else
     // Events waiting for the bridge, in the order they were sent (see -sendEventWithName:body:)
     NSMutableArray<NSDictionary *> *pendingBridgeEvents;
@@ -1832,6 +1834,9 @@ RCT_EXPORT_METHOD(getExistingDownloadTasks: (RCTPromiseResolveBlock)resolve reje
 - (void)safeEmitEvent:(NSString *)eventName value:(id)value {
     [self trackTerminalEvent:eventName body:value];
     @synchronized (pendingEmitEvents) {
+        if (isInvalidated) {
+            return;
+        }
         if (_eventEmitterCallback) {
             _eventEmitterCallback(std::string([eventName UTF8String]), value);
         } else {
@@ -1848,6 +1853,19 @@ RCT_EXPORT_METHOD(getExistingDownloadTasks: (RCTPromiseResolveBlock)resolve reje
         for (NSDictionary *event in pendingEmitEvents) {
             _eventEmitterCallback(std::string([event[@"name"] UTF8String]), event[@"value"]);
         }
+        [pendingEmitEvents removeAllObjects];
+    }
+}
+
+// React Native calls this on a reload and waits for it, then destroys the C++ module. This
+// instance lives on as the session's target until the next one is created, and up to React
+// Native 0.87 the callback holds a raw reference to the C++ module, so it must not be called
+// again. The lock also waits for an event being sent right now.
+// The session is left alone: invalidating it would cancel every transfer.
+- (void)invalidate {
+    @synchronized (pendingEmitEvents) {
+        isInvalidated = YES;
+        _eventEmitterCallback = nullptr;
         [pendingEmitEvents removeAllObjects];
     }
 }

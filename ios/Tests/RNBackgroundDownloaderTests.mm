@@ -1,3 +1,5 @@
+#include <atomic>
+#include <memory>
 #import <XCTest/XCTest.h>
 #import <MMKV/MMKV.h>
 #import "RNBackgroundDownloader.h"
@@ -27,6 +29,9 @@
 - (NSString *)partTempPathForUploadId:(NSString *)identifier index:(NSUInteger)index;
 - (BOOL)copyRangeOfFile:(NSString *)source offset:(long long)offset length:(long long)length toPath:(NSString *)path;
 - (void)migrateLegacyKeys;
+#ifdef RCT_NEW_ARCH_ENABLED
+- (void)safeEmitEvent:(NSString *)eventName value:(id)value;
+#endif
 - (void)processPendingMoves;
 - (BOOL)saveResumeData:(NSData *)resumeData forTaskId:(NSString *)taskId;
 - (BOOL)stageAndDeferMoveForConfig:(RNBGDTaskConfig *)taskConfig location:(NSURL *)location destination:(NSURL *)destinationURL bytesDownloaded:(int64_t)bytesDownloaded bytesTotal:(int64_t)bytesTotal;
@@ -596,6 +601,49 @@ static NSString *const kUnreachableURL = @"http://127.0.0.1:9/file.zip";
     // Back to the module the other tests use
     [sessionDelegate setValue:self.module forKey:@"target"];
 }
+
+#ifdef RCT_NEW_ARCH_ENABLED
+// React Native calls -invalidate, then destroys the C++ module the callback points into.
+// Up to 0.87 the callback holds a raw reference to it, so a later call is a use after free.
+- (void)testNoEventReachesReactNativeAfterTheModuleIsInvalidated
+{
+    id sessionDelegate = [NSClassFromString(@"RNBGDSessionDelegate") valueForKey:@"shared"];
+    RNBGDRecordingDownloader *module = [RNBGDRecordingDownloader new];
+    [sessionDelegate setValue:self.module forKey:@"target"];
+
+    auto destroyed = std::make_shared<std::atomic<bool>>(false);
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    auto callsAfterDestroy = std::make_shared<std::atomic<int>>(0);
+    EventEmitterCallbackWrapper *wrapper = [EventEmitterCallbackWrapper new];
+    wrapper->_eventEmitterCallback = [=](const std::string &name, id value) {
+        (*calls)++;
+        if (*destroyed) {
+            (*callsAfterDestroy)++;
+        }
+    };
+    [module setEventEmitterCallback:wrapper];
+
+    // Progress keeps coming from the session's queue during the reload
+    auto stop = std::make_shared<std::atomic<bool>>(false);
+    dispatch_group_t emitting = dispatch_group_create();
+    dispatch_group_async(emitting, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        while (!*stop) {
+            [module safeEmitEvent:@"onDownloadProgress" value:@[]];
+        }
+    });
+    [self waitFor:^BOOL { return *calls > 0; } description:@"events arrive before the reload"];
+
+    [module invalidate];
+    *destroyed = true;
+    [NSThread sleepForTimeInterval:0.1];
+    *stop = true;
+    dispatch_group_wait(emitting, DISPATCH_TIME_FOREVER);
+
+    XCTAssertEqual(callsAfterDestroy->load(), 0);
+    // Nobody will ever ask this instance for them
+    XCTAssertEqual([(NSArray *)[module valueForKey:@"pendingEmitEvents"] count], 0);
+}
+#endif
 
 #pragma mark - Background completion handler
 
