@@ -117,6 +117,7 @@ const config = {
           { to: '/api', label: 'API', position: 'left' },
           { href: NPM, label: 'npm', position: 'right' },
           { href: REPO, label: 'GitHub', position: 'right' },
+          { href: 'https://github.com/sponsors/kesha-antonov', label: 'Sponsor', position: 'right' },
         ],
       },
       footer: {
