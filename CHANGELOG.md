@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- iOS: a download that failed for good, for example on a full disk or after the connection was lost too many times, lost the part it had downloaded. `resume()` now continues it, as on Android since v5.3.0, also after an app restart, when `getExistingDownloadTasks()` returns it as `PAUSED`. Call `stop()` to discard it
+- iOS: `setDownloadParams()` updates the headers of a failed download, as on Android
+- iOS: a download started again with the id of a paused one could later continue from the old one's data
+
 ## v5.3.3
 
 ### Bug Fixes

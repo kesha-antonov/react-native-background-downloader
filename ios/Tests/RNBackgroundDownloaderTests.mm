@@ -122,6 +122,11 @@ static NSString *const kUnreachableURL = @"http://127.0.0.1:9/file.zip";
 @interface RNBackgroundDownloaderTests : XCTestCase
 @end
 
+@interface RNBackgroundDownloaderTests ()
+- (NSDictionary *)existingDownloadWithId:(NSString *)identifier in:(RNBackgroundDownloader *)module;
+- (NSURLSessionDownloadTask *)startUnreachableDownload:(NSString *)identifier;
+@end
+
 @implementation RNBackgroundDownloaderTests {
     NSMutableArray<NSString *> *downloadIds;
     NSMutableArray<NSString *> *uploadIds;
@@ -765,9 +770,105 @@ static NSString *const kUnreachableURL = @"http://127.0.0.1:9/file.zip";
         [continued cancel];
     }
 
+    XCTAssertNil([self taskForId:identifier], @"still running after 6 cut-offs");
+    XCTAssertEqualObjects([self.module loadResumeDataForTaskId:identifier], self.resumeData);
+}
+
+#pragma mark - Resuming after an error
+
+// A download that failed for good: a full disk isn't retried
+- (RNBGDTaskConfig *)failDownloadWithId:(NSString *)identifier key:(NSUInteger)key resumeData:(NSData *)resumeData
+{
+    RNBGDTaskConfig *config = [self addConfigWithId:identifier key:key];
+    RNBGDFakeTask *task = [self fakeTaskWithKey:key];
     @synchronized ([self lock]) {
-        XCTAssertNil([self taskForId:identifier]);
-        XCTAssertNil(self.taskToConfigMap[@(key)], @"still running after 6 cut-offs");
+        ((NSMutableDictionary *)[self ivar:@"idToTaskMap"])[identifier] = task;
+    }
+    NSDictionary *userInfo = resumeData ? @{NSURLSessionDownloadTaskResumeData: resumeData} : @{};
+    [self.module URLSession:self.session task:task didCompleteWithError:
+        [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotWriteToFile userInfo:userInfo]];
+    return config;
+}
+
+- (void)testAFailedDownloadContinuesFromItsResumeData
+{
+    NSString *identifier = [self uniqueId:@"failed"];
+    RNBGDTaskConfig *config = [self failDownloadWithId:identifier key:900020 resumeData:self.resumeData];
+
+    XCTAssertNil([self taskForId:identifier]);
+    XCTAssertTrue(config.hasResumeData);
+    XCTAssertEqualObjects([self.module loadResumeDataForTaskId:identifier], self.resumeData);
+
+    [self.module resumeTaskInternal:identifier resolve:^(id result) {} reject:^(NSString *code, NSString *message, NSError *error) {}];
+
+    NSURLSessionDownloadTask *continued = [self taskForId:identifier];
+    XCTAssertNotNil(continued);
+    @synchronized ([self lock]) {
+        XCTAssertEqual(self.taskToConfigMap[@(continued.taskIdentifier)], config);
+    }
+    XCTAssertFalse(config.hasResumeData);
+    XCTAssertEqual(config.state, NSURLSessionTaskStateRunning);
+}
+
+- (void)testAFailedDownloadWithoutResumeDataIsForgotten
+{
+    NSString *identifier = [self uniqueId:@"failed-nothing-kept"];
+    [self failDownloadWithId:identifier key:900021 resumeData:nil];
+
+    XCTAssertNil([self taskForId:identifier]);
+    @synchronized ([self lock]) {
+        XCTAssertNil(self.taskToConfigMap[@900021]);
+    }
+}
+
+- (void)testStoppingAFailedDownloadDeletesItsResumeData
+{
+    NSString *identifier = [self uniqueId:@"failed-stopped"];
+    [self failDownloadWithId:identifier key:900022 resumeData:self.resumeData];
+    XCTAssertNotNil([self.module loadResumeDataForTaskId:identifier]);
+
+    [self.module stopTaskInternal:identifier resolve:^(id result) {} reject:^(NSString *code, NSString *message, NSError *error) {}];
+
+    XCTAssertNil([self.module loadResumeDataForTaskId:identifier]);
+    @synchronized ([self lock]) {
+        XCTAssertNil(self.taskToConfigMap[@900022]);
+    }
+}
+
+// JS takes a listed task for paused only with the error code of a pause
+- (void)testAFailedDownloadIsListedAsPausedAlsoAfterTheAppIsKilled
+{
+    XCTSkipIf([self backgroundSessionTestsSkipped], @"nsurlsessiond doesn't serve this test process on CI");
+    NSString *identifier = [self uniqueId:@"failed-relaunch"];
+    [self failDownloadWithId:identifier key:900023 resumeData:self.resumeData];
+
+    NSDictionary *listed = [self existingDownloadWithId:identifier in:self.module];
+    XCTAssertEqualObjects(listed[@"state"], @(NSURLSessionTaskStateCanceling));
+    XCTAssertEqualObjects(listed[@"errorCode"], @(NSURLErrorCancelled));
+
+    id sessionDelegate = [NSClassFromString(@"RNBGDSessionDelegate") valueForKey:@"shared"];
+    RNBGDRecordingDownloader *relaunched = [RNBGDRecordingDownloader new];
+    relaunched.failures = [NSMutableArray new];
+    listed = [self existingDownloadWithId:identifier in:relaunched];
+    XCTAssertEqualObjects(listed[@"state"], @(NSURLSessionTaskStateCanceling));
+    XCTAssertEqualObjects(listed[@"errorCode"], @(NSURLErrorCancelled));
+    [sessionDelegate setValue:self.module forKey:@"target"];
+}
+
+- (void)testAFailedDownloadStartedAgainStartsOver
+{
+    XCTSkipIf([self backgroundSessionTestsSkipped], @"nsurlsessiond doesn't serve this test process on CI");
+    NSString *identifier = [self uniqueId:@"failed-again"];
+    [self failDownloadWithId:identifier key:900024 resumeData:self.resumeData];
+    [self.module updateTaskHeadersInternal:identifier headers:@{@"Authorization": @"old"} resolve:^(id result) {} reject:^(NSString *code, NSString *message, NSError *error) {}];
+
+    [self startUnreachableDownload:identifier];
+
+    XCTAssertNil([self.module loadResumeDataForTaskId:identifier]);
+    @synchronized ([self lock]) {
+        XCTAssertNil(self.taskToConfigMap[@900024]);
+        XCTAssertNil(((NSDictionary *)[self ivar:@"idToResumeDataMap"])[identifier]);
+        XCTAssertNil(((NSDictionary *)[self ivar:@"idToUpdatedHeadersMap"])[identifier]);
     }
 }
 

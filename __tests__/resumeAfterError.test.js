@@ -46,12 +46,12 @@ describe('a task used again after an error', () => {
     expect(retry.onDone).toHaveBeenCalledTimes(1)
   })
 
-  test('takes new headers on Android', async () => {
+  test.each(['ios', 'android'])('takes new headers on %s', async (os) => {
     const platform = Platform.OS
     const updateTaskHeaders = jest.fn().mockResolvedValue(true)
     NativeModules.RNBackgroundDownloader.updateTaskHeaders = updateTaskHeaders
     try {
-      Platform.OS = 'android'
+      Platform.OS = os
       const { task } = startDownload('new-headers')
       fail('new-headers')
 

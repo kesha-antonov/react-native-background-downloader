@@ -833,6 +833,19 @@ static const int kMaxEventRetries = 50;  // 50 retries * 100ms = 5 seconds max w
     }
 }
 
+// Keeps a failed download as a paused one, until it's resumed, stopped or started again.
+// Must hold sharedLock
+- (void)keepFailedTask:(NSURLSessionTask *)task config:(RNBGDTaskConfig *)taskConfig resumeData:(NSData *)resumeData {
+    idToResumeDataMap[taskConfig.id] = resumeData;
+    [self saveResumeData:resumeData forTaskId:taskConfig.id];
+    taskConfig.hasResumeData = YES;
+    taskConfig.state = NSURLSessionTaskStateCanceling;
+    // Not the error's own code: JS drops a cancelled task with any other one
+    taskConfig.errorCode = NSURLErrorCancelled;
+    taskToConfigMap[@(task.taskIdentifier)] = taskConfig;
+    [mmkv setData:[self serialize:taskToConfigMap] forKey:ID_TO_CONFIG_MAP_KEY];
+}
+
 #pragma mark - JS exported methods
 
 // Method to enable/disable native debug logging
@@ -1050,6 +1063,11 @@ RCT_EXPORT_METHOD(download: (NSDictionary *) options) {
         }
 
         [self sendDebugLog:[NSString stringWithFormat:@"executeDownloadWithRequest: task created with taskIdentifier=%lu", (unsigned long)task.taskIdentifier] taskId:identifier];
+
+        // Left by a paused or failed download with this id, which this one replaces
+        [idToResumeDataMap removeObjectForKey:identifier];
+        [self deleteResumeDataForTaskId:identifier];
+        [idToUpdatedHeadersMap removeObjectForKey:identifier];
 
         RNBGDTaskConfig *taskConfig = [[RNBGDTaskConfig alloc] initWithDictionary: @{
             @"id": identifier,
@@ -2216,6 +2234,9 @@ RCT_EXPORT_METHOD(getExistingDownloadTasks: (RCTPromiseResolveBlock)resolve reje
         }];
 #endif
         [self removeTaskFromMap:task];
+        if (resumeData != nil) {
+            [self keepFailedTask:task config:taskConfig resumeData:resumeData];
+        }
     }
 }
 

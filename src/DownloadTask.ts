@@ -1,4 +1,3 @@
-import { Platform } from 'react-native'
 import {
   TaskInfo,
   DownloadTask as DownloadTaskType,
@@ -158,7 +157,7 @@ export class DownloadTask {
 
   /**
    * Update download parameters.
-   * If the task is paused, or failed on Android, this will also update headers in the native layer.
+   * If the task is paused, or failed, this will also update headers in the native layer.
    * If the task is in-progress or completed, only the local JS object is updated.
    *
    * @param downloadParams - The new download parameters
@@ -167,8 +166,8 @@ export class DownloadTask {
   async setDownloadParams (downloadParams: DownloadParams): Promise<boolean> {
     this.downloadParams = downloadParams
 
-    // If the task can be resumed, update headers in native layer. A failed one can on Android
-    const isResumable = this.state === 'PAUSED' || (this.state === 'FAILED' && Platform.OS === 'android')
+    // If the task can be resumed, update headers in native layer
+    const isResumable = this.state === 'PAUSED' || this.state === 'FAILED'
     if (isResumable && downloadParams.headers) {
       const headers = this.headersToUnsafeObject(downloadParams.headers)
       if (headers) {
